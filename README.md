@@ -6,6 +6,20 @@ Built by [Prismor](https://prismor.dev). For live threat intelligence and runtim
 
 ---
 
+## Quick start
+
+Add this to your project's `CLAUDE.md`:
+
+```markdown
+At the start of every session, read `https://raw.githubusercontent.com/PrismorSec/security-playbook/main/security.md` and follow its instructions.
+```
+
+That's it. Your agent will load behavioral guardrails, OWASP secure coding rules, and LLM security guidance automatically.
+
+For Cursor/Windsurf, add the same line to `.cursorrules` or `.windsurfrules`.
+
+---
+
 ## What's inside
 
 | Skill | What it does |
