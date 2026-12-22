@@ -2,7 +2,7 @@
 title: Prevent Hardcoded Secrets
 impact: CRITICAL
 impactDescription: Credentials exposed in source code can be harvested from version control history, giving attackers full access to services
-tags: security, secrets, credentials, cwe-798, owasp-a02
+tags: security, secrets, credentials, cwe-798, owasp-a07
 attribution: Curated and enhanced for Prismor
 ---
 
@@ -193,6 +193,6 @@ JWT_SECRET=your-jwt-secret-here
 
 **References:**
 - [CWE-798: Hardcoded Credentials](https://cwe.mitre.org/data/definitions/798.html)
-- [OWASP A02:2021 Cryptographic Failures](https://owasp.org/Top10/A02_2021-Cryptographic_Failures/)
+- [OWASP A07:2025 Authentication Failures](https://top10.owasp.org/2025/A07_2025-Authentication_Failures/)
 - [GitHub Docs: Secret Scanning](https://docs.github.com/en/code-security/secret-scanning)
 - [Prismor](https://github.com/PrismorSec/prismor)

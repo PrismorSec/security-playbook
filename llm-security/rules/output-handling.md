@@ -1,12 +1,12 @@
 ---
-title: LLM05 - Prevent Improper Output Handling
+title: LLM10 - Prevent Improper Output Handling
 impact: CRITICAL
 impactDescription: LLM outputs used directly in downstream systems can lead to XSS, SQL injection, command injection, and SSRF
-tags: security, llm, output-handling, owasp-llm05
+tags: security, llm, output-handling, owasp-llm10
 attribution: Curated and enhanced for Prismor
 ---
 
-## LLM05: Prevent Improper Output Handling
+## LLM10: Prevent Improper Output Handling
 
 LLM outputs must be treated as untrusted user input when used in downstream systems. An LLM can be manipulated (via prompt injection) to output malicious SQL, JavaScript, shell commands, or URLs that are then executed or rendered by the application.
 
@@ -168,6 +168,6 @@ def run_suggested_command(user_request: str):
 6. **Log all downstream actions** — maintain an audit trail when LLM output drives action
 
 **References:**
-- [OWASP LLM05:2025 Improper Output Handling](https://genai.owasp.org/llmrisk/llm05-improper-output-handling/)
+- [OWASP LLM10:2026 Improper Output Handling](https://genai.owasp.org/top-10-for-llm-applications-2026/)
 - [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
 - [Prismor](https://github.com/PrismorSec/prismor)

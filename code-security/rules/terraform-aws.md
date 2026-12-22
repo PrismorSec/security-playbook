@@ -1,123 +1,183 @@
 ---
 title: Secure AWS Terraform Configurations
 impact: HIGH
-impactDescription: Cloud misconfigurations expose data, enable privilege escalation, and create unauthorized access vectors
-tags: security, terraform, aws, infrastructure, iac, s3, iam, ec2
-attribution: Curated and enhanced for Prismor
+impactDescription: One wrong argument can publish a bucket, open a database or give a role the whole account
+tags: security, terraform, aws, infrastructure, iac, s3, iam, ec2, owasp-a02
+attribution: Written for Prismor
 ---
 
 ## Secure AWS Terraform Configurations
 
-Security best practices for AWS Terraform configurations to prevent common misconfigurations.
+Review a plan with three questions: who can reach this, who can assume this, and what would we lose if it were deleted?
 
-### S3 — Encryption at Rest
+**Look for:** `"*"` in a policy or trust relationship, `0.0.0.0/0` on anything but a public load balancer, `publicly_accessible = true`, and access keys anywhere in the code or state.
 
-**Incorrect:** No `kms_key_id` on S3 objects means data is stored unencrypted.
+---
 
-**Correct:**
+### Limit Who Can Assume a Role
+
+A narrow permission policy does not help if the trust policy is open.
+
+**Vulnerable (any repository on GitHub can assume this deploy role):**
+
 ```hcl
-resource "aws_s3_bucket_object" "pass" {
-  bucket     = aws_s3_bucket.bucket.bucket
-  key        = "my-object"
-  content    = "data"
-  kms_key_id = aws_kms_key.example.arn
+data "aws_iam_policy_document" "deploy_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    # VULNERABLE: no condition on which repository is calling
+  }
 }
 ```
 
-### IAM — Least Privilege Policies
+**Secure (one repository and branch):**
 
-**Incorrect:**
 ```hcl
-resource "aws_iam_policy" "fail" {
-  policy = <<POLICY
-{"Version":"2012-10-17","Statement":[{"Action":"*","Effect":"Allow","Resource":"*"}]}
-POLICY
+data "aws_iam_policy_document" "deploy_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:example/invoices:ref:refs/heads/main"]
+    }
+  }
 }
 ```
 
-**Correct:**
+This also removes the need for long-lived access keys in CI.
+
+---
+
+### Name Actions and Resources
+
+**Vulnerable:**
+
 ```hcl
-resource "aws_iam_policy" "pass" {
-  policy = <<POLICY
-{"Version":"2012-10-17","Statement":[{"Action":["s3:GetObject*"],"Effect":"Allow","Resource":"arn:aws:s3:::bucket/*"}]}
-POLICY
+statement {
+  actions   = ["s3:*", "iam:PassRole"]
+  resources = ["*"]
 }
 ```
 
-### Network — No World-Open Ports
+**Secure:**
 
-**Incorrect:**
 ```hcl
-resource "aws_security_group_rule" "fail" {
-  type        = "ingress"; protocol = "tcp"; from_port = 22; to_port = 22
-  cidr_blocks = ["0.0.0.0/0"]
+statement {
+  actions   = ["s3:GetObject", "s3:PutObject"]
+  resources = ["${aws_s3_bucket.invoices.arn}/generated/*"]
 }
 ```
 
-**Correct:**
+`iam:PassRole` on `*` lets the holder attach a stronger role to something they control, so always limit it to named roles.
+
+---
+
+### Keep Buckets Private
+
 ```hcl
-resource "aws_security_group_rule" "pass" {
-  type        = "ingress"; protocol = "tcp"; from_port = 22; to_port = 22
-  cidr_blocks = ["10.0.0.0/8"]
+resource "aws_s3_bucket_public_access_block" "invoices" {
+  bucket                  = aws_s3_bucket.invoices.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "invoices" {
+  bucket = aws_s3_bucket.invoices.id
+  versioning_configuration {
+    status = "Enabled"
+  }
 }
 ```
 
-### Storage — Encryption Required
+S3 now encrypts new objects by default. Add a customer-managed KMS key when you need to control or audit who can decrypt. To serve public files, put CloudFront in front of the private bucket.
 
-**Incorrect (EBS):**
+---
+
+### Reference Security Groups, Not Address Ranges
+
+**Vulnerable:**
+
 ```hcl
-resource "aws_ebs_volume" "fail" { availability_zone = "us-west-2a"; encrypted = false }
-```
-
-**Correct (EBS):**
-```hcl
-resource "aws_ebs_volume" "pass" { availability_zone = "us-west-2a"; encrypted = true }
-```
-
-**Correct (SQS/SNS):**
-```hcl
-resource "aws_sqs_queue" "pass" { name = "queue"; sqs_managed_sse_enabled = true }
-resource "aws_sns_topic" "pass" { kms_master_key_id = "alias/aws/sns" }
-```
-
-### KMS — Key Rotation
-
-**Incorrect:**
-```hcl
-resource "aws_kms_key" "fail" { enable_key_rotation = false }
-```
-
-**Correct:**
-```hcl
-resource "aws_kms_key" "pass" { enable_key_rotation = true }
-```
-
-### Credentials — Never Hardcode
-
-**Incorrect:**
-```hcl
-provider "aws" {
-  region = "us-west-2"; access_key = "AKIAEXAMPLE"; secret_key = "secret"
+resource "aws_vpc_security_group_ingress_rule" "db" {
+  security_group_id = aws_security_group.db.id
+  cidr_ipv4         = "0.0.0.0/0"
+  from_port         = 5432
+  to_port           = 5432
+  ip_protocol       = "tcp"
 }
 ```
 
-**Correct:**
+**Secure (only the application tier):**
+
 ```hcl
-provider "aws" {
-  region = "us-west-2"; shared_credentials_file = "~/.aws/creds"; profile = "myprofile"
+resource "aws_vpc_security_group_ingress_rule" "db" {
+  security_group_id            = aws_security_group.db.id
+  referenced_security_group_id = aws_security_group.app.id
+  from_port                    = 5432
+  to_port                      = 5432
+  ip_protocol                  = "tcp"
 }
 ```
+
+For admin access, use SSM Session Manager in place of an open SSH port.
+
+---
+
+### Protect Databases and Instances
+
+```hcl
+resource "aws_db_instance" "invoices" {
+  # engine, size and subnet settings omitted
+  storage_encrypted           = true
+  publicly_accessible         = false
+  manage_master_user_password = true # kept in Secrets Manager, not in state
+  backup_retention_period     = 14
+  deletion_protection         = true
+}
+
+resource "aws_instance" "worker" {
+  # AMI, type and network settings omitted
+  metadata_options {
+    http_tokens = "required" # IMDSv2, which blocks most SSRF credential theft
+  }
+}
+
+resource "aws_ebs_encryption_by_default" "this" {
+  enabled = true
+}
+```
+
+---
 
 ## Key Prevention Rules
 
-1. **Encrypt at rest** — all storage (S3, EBS, RDS, DynamoDB, SQS, SNS) must use KMS encryption
-2. **Least privilege IAM** — no `Action: "*"` or `Resource: "*"` in production policies
-3. **No public network access** — restrict security group CIDRs to known networks
-4. **Enable KMS key rotation** — `enable_key_rotation = true` on all keys
-5. **Enable CloudTrail with KMS** — audit logs must be encrypted
-6. **Never hardcode credentials** — use IAM roles, instance profiles, or shared credentials files
+1. **Restrict trust policies** — always add conditions for federated and cross-account access
+2. **Avoid wildcards** — in actions, resources and principals
+3. **Block public access at the account level too** — with `aws_s3_account_public_access_block`
+4. **Allow traffic by security group** — not by broad address ranges
+5. **Use short-lived credentials** — OIDC for CI, roles for workloads
+6. **Treat state as a secret** — it can hold passwords, so encrypt it and limit who can read it
+7. **Turn on an organization-wide CloudTrail** — in a separate account
+8. **Rotate KMS keys** — set `enable_key_rotation = true`
+9. **Scan the plan in CI** — with Checkov or Trivy, and have a person review IAM changes
 
 **References:**
-- [AWS Security Best Practices](https://aws.amazon.com/security/security-learning/)
-- [CIS AWS Foundations Benchmark](https://www.cisecurity.org/benchmark/amazon_web_services)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [AWS IAM Best Practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+- [Amazon S3 Security Best Practices](https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html)
+- [GitHub: OpenID Connect in AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
+- [Terraform: Sensitive Data in State](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)

@@ -1,151 +1,103 @@
 ---
 title: Prevent XML External Entity (XXE) Injection
 impact: CRITICAL
-impactDescription: Attackers can access local files, perform SSRF, or cause denial of service via malicious XML
-tags: security, xxe, xml, cwe-611, owasp-a05
-attribution: Curated and enhanced for Prismor
+impactDescription: A crafted XML file can make the parser read local files, call internal services or exhaust memory
+tags: security, xxe, xml, svg, cwe-611, cwe-776, owasp-a02
+attribution: Written for Prismor
 ---
 
 ## Prevent XML External Entity (XXE) Injection
 
-XXE occurs when XML input containing a reference to an external entity is processed by a weakly configured XML parser. Attackers can access local files (e.g., `/etc/passwd`), perform SSRF against internal services, or cause denial of service via recursive entity expansion (billion laughs attack).
+XML documents may carry a DTD, and a DTD may define entities that load a file or a URL. If the parser follows them, this document reads a file from your server:
+
+```xml
+<!DOCTYPE order [ <!ENTITY note SYSTEM "file:///etc/hostname"> ]>
+<order><comment>&note;</comment></order>
+```
+
+**Look for:** XML from uploads, SOAP, SAML or webhooks, and formats that are XML underneath, such as SVG, DOCX, XLSX and RSS.
 
 ---
 
-### Java (DocumentBuilderFactory)
+### Turn DTDs Off
 
-**Incorrect (vulnerable to XXE):**
+Rejecting any document that has a DTD is the simplest complete fix. It also stops "billion laughs" expansion attacks.
+
+**Vulnerable (Java, default settings):**
+
 ```java
-class BadDocumentBuilderFactory {
-    public void parseXml() throws ParserConfigurationException {
-        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
-        dbf.newDocumentBuilder();  // Default config allows external entities
-    }
-}
+XMLStreamReader reader = XMLInputFactory.newFactory().createXMLStreamReader(upload);
 ```
 
-**Correct (XXE disabled):**
+**Secure:**
+
 ```java
-class GoodDocumentBuilderFactory {
-    public void parseXml() throws ParserConfigurationException {
-        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
-        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        dbf.newDocumentBuilder();
-    }
-}
+XMLInputFactory factory = XMLInputFactory.newFactory();
+factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+XMLStreamReader reader = factory.createXMLStreamReader(upload);
 ```
 
-**References:**
-- CWE-611: Improper Restriction of XML External Entity Reference
-- [OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
-- Java XXE parser hardening references and secure XML parser configuration guides
+Java has several XML APIs, and each needs its own setting. For DOM and SAX factories, enable the `disallow-doctype-decl` feature. For transformers, schemas and validators, set `ACCESS_EXTERNAL_DTD` and its companions to an empty string.
 
 ---
 
 ### Python
 
-**Incorrect (native xml library vulnerable to XXE):**
+**Vulnerable:**
+
 ```python
-def parse_xml():
-    from xml.etree import ElementTree
-    tree = ElementTree.parse('data.xml')  # Vulnerable to XXE
-    root = tree.getroot()
+parser = lxml.etree.XMLParser(resolve_entities=True, load_dtd=True, no_network=False)
+order = lxml.etree.fromstring(body, parser)
 ```
 
-**Correct (use defusedxml):**
+**Secure:**
+
 ```python
-def parse_xml():
-    from defusedxml.etree import ElementTree
-    tree = ElementTree.parse('data.xml')  # Safe: defusedxml disables XXE
-    root = tree.getroot()
+import defusedxml.ElementTree as SafeET
+
+order = SafeET.fromstring(body, forbid_dtd=True)
 ```
 
-**References:**
-- [defusedxml on GitHub](https://github.com/tiran/defusedxml)
-- [Python xml Documentation — Security Warning](https://docs.python.org/3/library/xml.html)
+If you need `lxml`, create the parser with `resolve_entities=False, load_dtd=False, no_network=True`.
 
 ---
 
-### JavaScript (libxmljs)
+### Other Platforms
 
-**Incorrect (noent enabled):**
-```javascript
-var libxmljs = require("libxmljs");
+| Platform | What to do |
+|----------|------------|
+| .NET | `new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }` |
+| Go | `encoding/xml` does not load external entities. With libxml2 bindings, leave the entity-substitution option off |
+| Node | With libxml bindings, leave `noent` and `dtdload` off |
+| PHP | Do not pass `LIBXML_NOENT` or `LIBXML_DTDLOAD` |
+| Ruby | With Nokogiri, do not enable `noent` or `dtdload`, and keep `nonet` on |
 
-module.exports.parseXml = function(req, res) {
-    libxmljs.parseXml(req.body, { noent: true, noblanks: true });  // VULNERABLE
-}
-```
-
-**Correct (noent disabled):**
-```javascript
-var libxmljs = require("libxmljs");
-
-module.exports.parseXml = function(req, res) {
-    libxmljs.parseXml(req.body, { noent: false, noblanks: true });  // Safe
-}
-```
+The libxml2 option `noent` is easy to misread. It means "substitute entities", so switching it on is what creates the hole.
 
 ---
 
-### C# (XmlReaderSettings)
+### Test It
 
-**Incorrect (DtdProcessing.Parse allows external entities):**
-```csharp
-public void ParseXml(string input) {
-    XmlReaderSettings rs = new XmlReaderSettings();
-    rs.DtdProcessing = DtdProcessing.Parse;  // VULNERABLE
-    XmlReader myReader = XmlReader.Create(new StringReader(input), rs);
-    while (myReader.Read()) { Console.WriteLine(myReader.Value); }
-}
-```
-
-**Correct (DtdProcessing.Prohibit):**
-```csharp
-public void ParseXml(string input) {
-    XmlReaderSettings rs = new XmlReaderSettings();
-    rs.DtdProcessing = DtdProcessing.Prohibit;  // Safe
-    XmlReader myReader = XmlReader.Create(new StringReader(input), rs);
-    while (myReader.Read()) { Console.WriteLine(myReader.Value); }
-}
-```
-
----
-
-### Go (lestrrat-go/libxml2)
-
-**Incorrect (XMLParseNoEnt enables external entities):**
-```go
-func parseXml() {
-    const s = `<!DOCTYPE d [<!ENTITY e SYSTEM "file:///etc/passwd">]><t>&e;</t>`
-    p := parser.New(parser.XMLParseNoEnt)  // VULNERABLE
-    doc, _ := p.ParseString(s)
-    fmt.Println(doc)
-}
-```
-
-**Correct (no XMLParseNoEnt):**
-```go
-func parseXml() {
-    const s = `<!DOCTYPE d [<!ENTITY e SYSTEM "file:///etc/passwd">]><t>&e;</t>`
-    p := parser.New()  // Safe: external entities disabled by default
-    doc, _ := p.ParseString(s)
-    fmt.Println(doc)
-}
+```python
+def test_xml_with_dtd_is_rejected(client):
+    body = '<!DOCTYPE o [<!ENTITY x SYSTEM "file:///etc/hostname">]><o>&x;</o>'
+    assert client.post("/orders/import", data=body).status_code == 400
 ```
 
 ---
 
 ## Key Prevention Rules
 
-1. **Disable DOCTYPE declarations** — block DTD processing entirely if possible
-2. **Disable external entity resolution** — never allow `SYSTEM` or `PUBLIC` entity references from untrusted input
-3. **Use safe XML libraries** — `defusedxml` (Python), `DtdProcessing.Prohibit` (C#)
-4. **Validate XML schema** — use schema validation to restrict XML structure
-5. **Reject unexpected content types** — if your API doesn't need XML, reject `application/xml` content types
+1. **Reject DTDs** — business documents rarely need them
+2. **Configure every parser** — one safe factory does not protect the others, so share a helper
+3. **Prefer JSON** — when you control both sides
+4. **Block outbound traffic from parsers** — it limits blind XXE
+5. **Limit upload size** — before parsing
+6. **Handle SVG and Office files as XML** — convert or parse them in an isolated worker
 
 **References:**
-- [CWE-611: XXE](https://cwe.mitre.org/data/definitions/611.html)
+- [CWE-611: XML External Entity Reference](https://cwe.mitre.org/data/definitions/611.html)
+- [CWE-776: XML Entity Expansion](https://cwe.mitre.org/data/definitions/776.html)
 - [OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
-- [OWASP A05:2021 Security Misconfiguration](https://owasp.org/Top10/A05_2021-Security_Misconfiguration/)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [OWASP A02:2025 Security Misconfiguration](https://top10.owasp.org/2025/A02_2025-Security_Misconfiguration/)

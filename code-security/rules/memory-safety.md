@@ -1,142 +1,139 @@
 ---
 title: Ensure Memory Safety
 impact: CRITICAL
-impactDescription: Memory vulnerabilities in C/C++ lead to arbitrary code execution, data corruption, and denial of service
-tags: security, memory-safety, buffer-overflow, c, cpp, cwe-415, cwe-416, cwe-119
-attribution: Curated and enhanced for Prismor
+impactDescription: Memory errors in C and C++ let crafted input corrupt program state and often run code
+tags: security, memory-safety, c, cpp, integer-overflow, cwe-119, cwe-190, cwe-415, cwe-416, cwe-787, cwe-134
+attribution: Written for Prismor
 ---
 
 ## Ensure Memory Safety
 
-Memory safety vulnerabilities are among the most critical security issues in C/C++ software. They can lead to arbitrary code execution, data corruption, denial of service, and information disclosure. This guide covers double-free, use-after-free, buffer overflow, and format string vulnerabilities.
+In C and C++, the compiler trusts you about sizes and lifetimes. Two questions find most bugs: who owns this memory, and what proves that this index or length fits?
+
+**Look for:** lengths read from a file or packet, arithmetic inside `malloc`, several exits from a function that frees memory, and raw `new` and `delete`.
+
+For replacements for individual library calls, see `unsafe-functions.md`.
 
 ---
 
-### Double Free (CWE-415)
+### Check Lengths Before Using Them
 
-Freeing memory twice can cause memory corruption, crashes, or allow attackers to execute arbitrary code.
+**Vulnerable (the sender picks `len`):**
 
-**Incorrect:**
 ```c
-int bad_code() {
-    char *var = malloc(sizeof(char) * 10);
-    free(var);
-    free(var);  // VULNERABLE: double free
+struct frame { uint8_t payload[512]; size_t used; };
+
+void frame_fill(struct frame *f, const uint8_t *pkt) {
+    uint16_t len = (uint16_t)(pkt[0] << 8 | pkt[1]);
+    memcpy(f->payload, pkt + 2, len);  /* up to 65535 bytes into 512 */
+    f->used = len;
+}
+```
+
+**Secure (check against both the source and the destination):**
+
+```c
+int frame_fill(struct frame *f, const uint8_t *pkt, size_t pkt_len) {
+    if (pkt_len < 2) return -1;
+    size_t len = (size_t)pkt[0] << 8 | pkt[1];
+    if (len > pkt_len - 2 || len > sizeof f->payload) return -1;
+    memcpy(f->payload, pkt + 2, len);
+    f->used = len;
     return 0;
 }
 ```
 
-**Correct (set pointer to NULL after free):**
+Checking only the destination still leaves a read past the end of the packet, which can leak memory.
+
+---
+
+### Guard Size Arithmetic
+
+**Vulnerable (`count * sizeof` wraps, giving a tiny buffer):**
+
 ```c
-int safe_code() {
-    char *var = malloc(sizeof(char) * 10);
-    free(var);
-    var = NULL;   // Prevent double-free and use-after-free
-    free(var);    // Safe: freeing NULL is a no-op
-    return 0;
-}
+struct point *pts = malloc(count * sizeof *pts);
+```
+
+**Secure:**
+
+```c
+struct point *pts = calloc(count, sizeof *pts);  /* fails if the product overflows */
+if (pts == NULL) return -1;
 ```
 
 ---
 
-### Use After Free (CWE-416)
+### Give Every Allocation One Owner
 
-Accessing memory after it has been freed can lead to crashes, data corruption, or code execution.
+Double frees and use after free come from two pieces of code that both think they own a block, or from an error path that frees early.
 
-**Incorrect:**
+**Vulnerable:**
+
 ```c
-typedef struct name {
-    char *myname;
-    void (*func)(char *str);
-} NAME;
-
-int bad_code() {
-    NAME *var;
-    var = (NAME *)malloc(sizeof(struct name));
-    free(var);
-    var->func("use after free");  // VULNERABLE: accessing freed memory
-    return 0;
-}
+if (parse(buf) != 0) free(buf);
+log_result(buf);  /* use after free when parse failed */
+free(buf);        /* and then a double free */
 ```
 
-**Correct:**
+**Secure (one cleanup point):**
+
 ```c
-int safe_code() {
-    NAME *var;
-    var = (NAME *)malloc(sizeof(struct name));
-    free(var);
-    var = NULL;  // Any subsequent access will cause immediate crash (easier to debug)
-    return 0;
-}
+int rc = parse(buf);
+if (rc == 0) log_result(buf);
+free(buf);
+return rc;
+```
+
+In C++, let types hold ownership, so there is no `delete` to get wrong:
+
+```cpp
+auto session = std::make_unique<Session>(socket);
+sessions.emplace(id, std::move(session));  // the map now owns it
+```
+
+`std::string_view`, `std::span`, references and iterators do not own anything. Do not keep one after its container is resized or destroyed.
+
+---
+
+### Keep Format Strings Constant
+
+**Vulnerable:**
+
+```c
+syslog(LOG_INFO, client_message);  /* %n and %s are interpreted */
+```
+
+**Secure:**
+
+```c
+syslog(LOG_INFO, "%s", client_message);
 ```
 
 ---
 
-### Buffer Overflow (CWE-119, CWE-120)
+### Let Tools Find the Rest
 
-Writing beyond buffer boundaries can overwrite adjacent memory, causing crashes or code execution.
-
-**Incorrect (strcpy — no bounds check):**
-```c
-void bad_code(char *user_input) {
-    char buffer[64];
-    strcpy(buffer, user_input);  // VULNERABLE: no length limit
-}
+```bash
+clang -g -O1 -fsanitize=address,undefined -Wall -Wextra -Wformat-security -Werror app.c -o app_test
 ```
 
-**Correct (strncpy with explicit null termination):**
-```c
-void safe_code(char *user_input) {
-    char buffer[64];
-    strncpy(buffer, user_input, sizeof(buffer) - 1);
-    buffer[sizeof(buffer) - 1] = '\0';  // Always null-terminate explicitly
-}
-```
+Run the test suite and a fuzzer against that build. Ship release builds with `-D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE -pie`, which makes the remaining bugs harder to exploit.
 
 ---
 
-### Format String Vulnerabilities (CWE-134)
+## Key Prevention Rules
 
-Using user-controlled format strings allows attackers to read or write arbitrary memory.
-
-**Incorrect:**
-```c
-void bad_printf(char *user_input) {
-    printf(user_input);  // VULNERABLE: user controls format string — %n writes to memory
-}
-```
-
-**Correct:**
-```c
-void safe_printf(char *user_input) {
-    printf("%s", user_input);  // Safe: format string is a hardcoded literal
-}
-```
-
----
-
-## Prevention Best Practices
-
-1. **Set pointers to NULL after freeing** — prevents use-after-free and double-free
-2. **Use bounded string functions** — `strncpy`, `snprintf` instead of `strcpy`, `sprintf`; prefer `strncpy_s` / `snprintf`
-3. **Never use user input as format strings** — always use a fixed format string literal
-4. **Validate array indices** — explicitly check bounds before accessing arrays
-5. **Use static analysis tools** — Coverity, AddressSanitizer, Valgrind, and equivalent memory-safety analyzers
-6. **Consider memory-safe languages** — Rust, Go, or managed languages eliminate entire classes of memory bugs
-
-**Unsafe functions to avoid:**
-
-| Unsafe | Safe alternative |
-|--------|-----------------|
-| `strcpy` | `strncpy` + null-terminate, or `strcpy_s` |
-| `strcat` | `strncat` + length check, or `strcat_s` |
-| `gets` | `fgets` |
-| `scanf("%s")` | `scanf("%63s")` with width limit, or `fgets` |
-| `sprintf` | `snprintf` with size |
-| `printf(user_str)` | `printf("%s", user_str)` |
+1. **Treat every external length as hostile** — compare it with the source and the destination
+2. **Pass sizes with pointers** — a function cannot check what it does not know
+3. **Watch signed and unsigned mixes** — a negative length becomes a huge one
+4. **Keep one owner per block** — and one place that frees it
+5. **Use RAII in C++** — containers and smart pointers, not raw `new`
+6. **Test with sanitizers and fuzzing** — in CI, for every parser
+7. **Consider a memory-safe language** — for new components that parse untrusted input
 
 **References:**
-- [CWE-119: Buffer Overflow](https://cwe.mitre.org/data/definitions/119.html)
-- [CWE-415: Double Free](https://cwe.mitre.org/data/definitions/415.html)
+- [CWE-787: Out-of-bounds Write](https://cwe.mitre.org/data/definitions/787.html)
 - [CWE-416: Use After Free](https://cwe.mitre.org/data/definitions/416.html)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [CWE-190: Integer Overflow](https://cwe.mitre.org/data/definitions/190.html)
+- [AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html)

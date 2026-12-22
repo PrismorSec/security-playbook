@@ -1,157 +1,177 @@
 ---
 title: Secure Azure Terraform Configurations
 impact: HIGH
-impactDescription: Misconfigurations in Azure infrastructure lead to data breaches and unauthorized access
-tags: security, terraform, azure, infrastructure, iac
-attribution: Curated and enhanced for Prismor
+impactDescription: Shared keys, public endpoints and broad role assignments expose data across a whole subscription
+tags: security, terraform, azure, azurerm, aks, infrastructure, iac, owasp-a02
+attribution: Written for Prismor
 ---
 
 ## Secure Azure Terraform Configurations
 
-Security best practices for Azure resources provisioned with Terraform.
+Two choices settle most of the risk in Azure: use Microsoft Entra identities instead of shared keys, and private endpoints instead of public ones. A shared key gives full access to whoever holds it, and logs cannot tell you who that was.
 
-### Storage Account Security
+**Look for:** storage account keys and connection strings, `public_network_access_enabled = true`, `Owner` or `Contributor` at subscription scope, and client secrets in variables.
 
-**Incorrect:**
+Argument names below are from `azurerm` version 4. Check the provider documentation for the version you use.
+
+---
+
+### Storage: No Shared Keys, No Anonymous Reads
+
+**Vulnerable:**
+
 ```hcl
-resource "azurerm_storage_account" "bad" {
-  name                      = "storageaccountname"
-  min_tls_version           = "TLS1_0"
-  enable_https_traffic_only = false
-}
-resource "azurerm_storage_container" "bad" {
-  container_access_type = "blob"  # Publicly readable
+resource "azurerm_storage_account" "exports" {
+  # name, location and tier omitted
+  allow_nested_items_to_be_public = true
+  shared_access_key_enabled       = true
 }
 ```
 
-**Correct:**
+**Secure:**
+
 ```hcl
-resource "azurerm_storage_account" "good" {
-  name                      = "storageaccountname"
-  min_tls_version           = "TLS1_2"
-  enable_https_traffic_only = true
-  network_rules { default_action = "Deny"; bypass = ["Metrics", "AzureServices"] }
-}
-resource "azurerm_storage_container" "good" {
-  container_access_type = "private"
+resource "azurerm_storage_account" "exports" {
+  # name, location and tier omitted
+  allow_nested_items_to_be_public = false
+  shared_access_key_enabled       = false
+  default_to_oauth_authentication = true
+  public_network_access_enabled   = false
+  min_tls_version                 = "TLS1_2"
 }
 ```
 
-### App Service Security
+Set `storage_use_azuread = true` in the provider block so that Terraform itself works without the key.
 
-**Incorrect:**
+---
+
+### Give Workloads a Managed Identity
+
+**Vulnerable (a connection string that also ends up in state):**
+
 ```hcl
-resource "azurerm_app_service" "bad" {
-  https_only               = false
-  remote_debugging_enabled = true
-  site_config { min_tls_version = "1.0"; cors { allowed_origins = ["*"] } }
-  auth_settings { enabled = false }
+app_settings = {
+  STORAGE_CONNECTION = azurerm_storage_account.exports.primary_connection_string
 }
 ```
 
-**Correct:**
+**Secure:**
+
 ```hcl
-resource "azurerm_app_service" "good" {
-  https_only               = true
-  remote_debugging_enabled = false
-  site_config { min_tls_version = "1.2"; cors { allowed_origins = ["https://example.com"] } }
-  auth_settings { enabled = true }
+resource "azurerm_linux_web_app" "portal" {
+  # name, plan and location omitted
+  https_only = true
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  site_config {
+    minimum_tls_version = "1.2"
+    ftps_state          = "Disabled"
+  }
+}
+
+resource "azurerm_role_assignment" "portal_reads_exports" {
+  scope                = azurerm_storage_account.exports.id
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = azurerm_linux_web_app.portal.identity[0].principal_id
 }
 ```
 
-### Key Vault Security
+---
 
-**Incorrect:**
+### Assign Roles at the Smallest Scope
+
+**Vulnerable:**
+
 ```hcl
-resource "azurerm_key_vault" "bad" {
-  purge_protection_enabled = false
-  network_acls { bypass = "AzureServices"; default_action = "Allow" }
+resource "azurerm_role_assignment" "ci" {
+  scope                = data.azurerm_subscription.current.id
+  role_definition_name = "Owner"
+  principal_id         = var.ci_principal_id
 }
 ```
 
-**Correct:**
+**Secure:**
+
 ```hcl
-resource "azurerm_key_vault" "good" {
-  soft_delete_retention_days = 7
-  purge_protection_enabled   = true
-  network_acls { bypass = "AzureServices"; default_action = "Deny" }
+resource "azurerm_role_assignment" "ci" {
+  scope                = azurerm_resource_group.portal.id
+  role_definition_name = "Website Contributor"
+  principal_id         = var.ci_principal_id
 }
 ```
 
-### Database Security
+`Owner` and `User Access Administrator` can grant roles, so whoever holds them can give themselves anything.
 
-**Incorrect:**
-```hcl
-resource "azurerm_mssql_server" "bad" {
-  minimum_tls_version           = "1.0"
-  public_network_access_enabled = true
-}
-resource "azurerm_mysql_firewall_rule" "bad" {
-  start_ip_address = "0.0.0.0"; end_ip_address = "255.255.255.255"
-}
-```
+---
 
-**Correct:**
+### Key Vault: Hard to Delete, Hard to Reach
+
 ```hcl
-resource "azurerm_mssql_server" "good" {
-  minimum_tls_version           = "1.2"
+resource "azurerm_key_vault" "portal" {
+  # name, location, tenant and SKU omitted
+  purge_protection_enabled      = true
+  soft_delete_retention_days    = 90
   public_network_access_enabled = false
-}
-resource "azurerm_mysql_firewall_rule" "good" {
-  start_ip_address = "40.112.8.12"; end_ip_address = "40.112.8.17"
-}
-```
 
-### AKS Security
-
-**Incorrect:**
-```hcl
-resource "azurerm_kubernetes_cluster" "bad" {
-  private_cluster_enabled         = false
-  api_server_authorized_ip_ranges = []
-}
-```
-
-**Correct:**
-```hcl
-resource "azurerm_kubernetes_cluster" "good" {
-  private_cluster_enabled         = true
-  disk_encryption_set_id          = azurerm_disk_encryption_set.example.id
-  api_server_authorized_ip_ranges = ["192.168.0.0/16"]
-}
-```
-
-### IAM — Avoid Wildcard Actions
-
-**Incorrect:**
-```hcl
-resource "azurerm_role_definition" "bad" {
-  permissions { actions = ["*"]; not_actions = [] }
-}
-```
-
-**Correct:**
-```hcl
-resource "azurerm_role_definition" "good" {
-  permissions {
-    actions = [
-      "Microsoft.Authorization/*/read",
-      "Microsoft.Insights/alertRules/*"
-    ]
-    not_actions = []
+  network_acls {
+    bypass         = "AzureServices"
+    default_action = "Deny"
   }
 }
 ```
 
+Use Azure RBAC for vault access rather than access policies. Purge protection cannot be turned off later, which is the purpose of it.
+
+---
+
+### SQL and AKS: Entra Sign-In, Private Access
+
+```hcl
+resource "azurerm_mssql_server" "orders" {
+  # name, version and location omitted
+  minimum_tls_version           = "1.2"
+  public_network_access_enabled = false
+
+  azuread_administrator {
+    login_username              = "sql-admins"
+    object_id                   = var.sql_admins_group_id
+    azuread_authentication_only = true
+  }
+}
+
+resource "azurerm_kubernetes_cluster" "portal" {
+  # name, node pool, identity and network settings omitted
+  private_cluster_enabled   = true
+  local_account_disabled    = true
+  oidc_issuer_enabled       = true
+  workload_identity_enabled = true
+
+  azure_active_directory_role_based_access_control {
+    azure_rbac_enabled = true
+  }
+}
+```
+
+Avoid the SQL firewall rule from `0.0.0.0` to `0.0.0.0`. It means "allow all Azure services", which includes other customers' resources.
+
+---
+
 ## Key Prevention Rules
 
-1. **Enforce TLS 1.2 minimum** — `min_tls_version = "TLS1_2"` on all services
-2. **Disable public network access** — set `public_network_access_enabled = false` wherever possible
-3. **Enable purge protection** on Key Vaults
-4. **Disable remote debugging** on App Services
-5. **Use private clusters** for AKS with authorized IP ranges
-6. **Use scoped IAM roles** — no wildcard `*` actions
+1. **Turn shared keys off** — use managed identities and Entra roles
+2. **Turn public network access off** — connect through private endpoints
+3. **Scope roles to a resource group or resource** — rarely to a subscription
+4. **Use workload identity federation in CI** — not client secrets
+5. **Protect vaults and databases from deletion** — with purge protection and resource locks
+6. **Encrypt and restrict state** — it holds connection strings and generated passwords
+7. **Send diagnostic logs to a central workspace** — and turn on Defender for Cloud
+8. **Enforce with Azure Policy** — so that changes made in the portal are covered too
 
 **References:**
-- [Azure Security Benchmark](https://docs.microsoft.com/en-us/security/benchmark/azure/)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [Microsoft Cloud Security Benchmark](https://learn.microsoft.com/en-us/security/benchmark/azure/overview)
+- [Security recommendations for Blob storage](https://learn.microsoft.com/en-us/azure/storage/blobs/security-recommendations)
+- [Azure RBAC best practices](https://learn.microsoft.com/en-us/azure/role-based-access-control/best-practices)
+- [`azurerm` provider documentation](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs)

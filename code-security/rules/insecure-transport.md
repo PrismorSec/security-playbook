@@ -2,7 +2,7 @@
 title: Prevent Insecure Transport
 impact: HIGH
 impactDescription: Data transmitted without TLS can be intercepted or modified by network attackers via man-in-the-middle attacks
-tags: security, tls, https, cwe-319, owasp-a02
+tags: security, tls, https, cwe-319, owasp-a04
 attribution: Curated and enhanced for Prismor
 ---
 

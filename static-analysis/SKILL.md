@@ -84,45 +84,40 @@ Pattern rule example:
 
 ```yaml
 rules:
-  - id: hardcoded-password
+  - id: requests-verify-disabled
     languages: [python]
-    message: Hardcoded password detected
     severity: ERROR
-    pattern: password = "$PASSWORD"
+    message: TLS verification is off. Remove verify=False or pass a CA bundle.
+    pattern: requests.$METHOD(..., verify=False, ...)
 ```
 
 Dataflow-oriented example:
 
 ```yaml
 rules:
-  - id: command-injection
-    languages: [python]
-    message: User input flows to command execution
-    severity: ERROR
+  - id: upload-name-reaches-open
     mode: taint
+    languages: [python]
+    severity: WARNING
+    message: An uploaded file name is used as a path. Generate the name on the server.
     pattern-sources:
-      - pattern: request.args.get(...)
+      - pattern: request.files[...].filename
     pattern-sinks:
-      - pattern: os.system(...)
-      - pattern: subprocess.call($CMD, shell=True, ...)
+      - pattern: open(...)
     pattern-sanitizers:
-      - pattern: shlex.quote(...)
+      - pattern: werkzeug.utils.secure_filename(...)
 ```
 
 ## Rule Testing
 
-Create tests before finalizing a rule:
+Create tests before finalizing a rule. Mark the lines that must match and the lines that must not:
 
 ```python
-def vulnerable():
-    user_input = request.args.get("id")
-    # ruleid: my-rule
-    os.system(user_input)
+# ruleid: requests-verify-disabled
+requests.post(WEBHOOK_URL, json=event, verify=False)
 
-def safe():
-    user_input = request.args.get("id")
-    # ok: my-rule
-    os.system(shlex.quote(user_input))
+# ok: requests-verify-disabled
+requests.post(WEBHOOK_URL, json=event, verify="/etc/ssl/internal-ca.pem")
 ```
 
 Run the equivalent validate and test commands for the scanner in use, and do not claim the rule works until those tests pass cleanly.
@@ -133,13 +128,13 @@ Use static analysis as the machine-checkable complement to Prismor:
 
 - Prismor skills define secure behavior and review expectations
 - Prismor feed provides current AI-security threat context
-- Warden protects live agent sessions
+- Prismor hooks protect live agent sessions
 - static analysis helps detect code patterns and enforce rules in codebases
 
 Use it when you want machine-checkable enforcement of the secure coding guidance already described in:
 
-- `skills/code-security/SKILL.md`
-- `skills/llm-security/SKILL.md`
+- `code-security/SKILL.md`
+- `llm-security/SKILL.md`
 
 ## Practical Guidance For Agents
 

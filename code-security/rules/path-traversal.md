@@ -173,5 +173,5 @@ func serveFile(w http.ResponseWriter, r *http.Request) {
 **References:**
 - [CWE-22: Path Traversal](https://cwe.mitre.org/data/definitions/22.html)
 - [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal)
-- [OWASP A01:2021 Broken Access Control](https://owasp.org/Top10/A01_2021-Broken_Access_Control/)
+- [OWASP A01:2025 Broken Access Control](https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/)
 - [Prismor](https://github.com/PrismorSec/prismor)

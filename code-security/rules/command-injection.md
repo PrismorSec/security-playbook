@@ -1,166 +1,125 @@
 ---
 title: Prevent Command Injection
 impact: CRITICAL
-impactDescription: Remote code execution allowing attackers to run arbitrary commands on the host system
-tags: security, command-injection, cwe-78, cwe-94
-attribution: Curated and enhanced for Prismor
+impactDescription: Input that reaches a shell can run any program the application account can run
+tags: security, command-injection, argument-injection, shell, cwe-78, cwe-88, owasp-a05
+attribution: Written for Prismor
 ---
 
 ## Prevent Command Injection
 
-Command injection occurs when untrusted input is passed to system shell commands. Attackers can execute arbitrary commands on the host system, potentially downloading malware, stealing data, or taking complete control of the server.
+A shell gives meaning to characters such as `;`, `|` and `$( )`. If user input passes through a shell, the user can write shell. The dependable fix is to leave the shell out, and often to leave the external program out too.
+
+**Look for:** `shell=True`, `os.system`, `child_process.exec`, `sh -c`, backticks in Ruby and PHP, and user input placed in an argument list with no check for a leading dash.
 
 ---
 
-### Python
+### First Choice: Use a Library
 
-**Incorrect (vulnerable to command injection via subprocess):**
+**Vulnerable:**
 
 ```python
-import subprocess
-import flask
-
-app = flask.Flask(__name__)
-
-@app.route("/ping")
-def ping():
-    ip = flask.request.args.get("ip")
-    subprocess.run("ping " + ip, shell=True)  # VULNERABLE: shell=True + user input
+os.system(f"mkdir -p /srv/albums/{album} && cp {upload.path} /srv/albums/{album}/")
 ```
 
-**Correct (use array form without shell=True):**
+**Secure (no subprocess at all):**
 
 ```python
-import subprocess
-import flask
-
-app = flask.Flask(__name__)
-
-@app.route("/ping")
-def ping():
-    ip = flask.request.args.get("ip")
-    subprocess.run(["ping", ip])  # Safe: no shell, arguments are separate
+target = (ALBUMS_ROOT / album).resolve()  # ALBUMS_ROOT is an already resolved Path
+if not target.is_relative_to(ALBUMS_ROOT):
+    raise ValueError("bad album name")
+target.mkdir(parents=True, exist_ok=True)
+shutil.copy2(upload.path, target)
 ```
 
 ---
 
-### JavaScript / Node.js
+### Otherwise: Pass a List, Without a Shell
 
-**Incorrect (vulnerable child_process with user input):**
+**Vulnerable (a semicolon in the file name starts a second command):**
 
 ```javascript
-const { exec } = require('child_process');
-
-function runCommand(userInput) {
-    exec(`cat ${userInput}`, (error, stdout, stderr) => {  // VULNERABLE
-        console.log(stdout);
-    });
-}
+const { exec } = require('node:child_process');
+exec(`convert ${file} -resize 400x400 ${out}`);
 ```
 
-**Correct (use spawn with array arguments):**
+**Secure:**
 
 ```javascript
-const { spawn } = require('child_process');
+const { execFile } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
-function runCommand(userInput) {
-    const proc = spawn('cat', [userInput]);  // Safe: no shell interpolation
-    proc.stdout.on('data', (data) => {
-        console.log(data.toString());
-    });
-}
+// The upload was saved under a name we generated. The client's file name is never used.
+const input = `/srv/uploads/${uploadId}.png`; // uploadId came from randomUUID() at upload time
+const output = `/srv/thumbs/${randomUUID()}.png`;
+execFile('convert', [input, '-resize', '400x400', output], { timeout: 10_000 }, done);
 ```
+
+| Language | No-shell form |
+|----------|---------------|
+| Python | `subprocess.run(["convert", src, dst], check=True, timeout=10)` |
+| Node | `execFile(cmd, args)` or `spawn(cmd, args)`, with `shell` left off |
+| Go | `exec.CommandContext(ctx, "convert", src, dst)` |
+| Java | `new ProcessBuilder("convert", src, dst)` |
+| Ruby | `system("convert", src, dst)` |
+| PHP | `proc_open(["convert", $src, $dst], $spec, $pipes)` |
+
+The list form is no help if the program is itself a shell. `["sh", "-c", userInput]` is as dangerous as the original.
 
 ---
 
-### Java
+### Block Argument Injection
 
-**Incorrect (ProcessBuilder with user input via shell):**
+Without a shell, input can still be read as an option. Git, for example, has options that name a program to run, so a "repository URL" that starts with a dash can execute code.
 
-```java
-public class CommandRunner {
-    public void runCommand(String userInput) throws IOException {
-        String[] cmd = {"/bin/bash", "-c", userInput};  // VULNERABLE
-        ProcessBuilder builder = new ProcessBuilder(cmd);
-        Process proc = builder.start();
-    }
-}
-```
-
-**Correct (use ProcessBuilder with explicit arguments, no shell):**
-
-```java
-public class CommandRunner {
-    public void runCommand(String filename) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder("cat", filename);  // Safe
-        Process proc = builder.start();
-    }
-}
-```
-
----
-
-### Go
-
-**Incorrect (dangerous command with user input via stdin):**
+**Vulnerable:**
 
 ```go
-func runCommand(userInput string) {
-    cmd := exec.Command("bash")
-    cmdWriter, _ := cmd.StdinPipe()
-    cmd.Start()
-    cmdString := fmt.Sprintf("echo %s", userInput)  // VULNERABLE
-    cmdWriter.Write([]byte(cmdString + "\n"))
-    cmd.Wait()
-}
+exec.Command("git", "clone", repoURL, dest).Run()
 ```
 
-**Correct (use exec.Command with explicit arguments):**
+**Secure (validate the value, then end option parsing with `--`):**
 
 ```go
-func runCommand(filename string) {
-    cmd := exec.Command("cat", filename)  // Safe: arguments never go through shell
-    output, _ := cmd.Output()
-    println(string(output))
+u, err := url.Parse(repoURL)
+if err != nil || u.Scheme != "https" || u.Host != "github.com" {
+    return errors.New("unsupported repository URL")
 }
+return exec.CommandContext(ctx, "git", "clone", "--", u.String(), dest).Run()
 ```
+
+Check that the program supports `--`. If it does not, reject values that start with `-`.
 
 ---
 
-### Ruby
+### When a Shell Is Unavoidable
 
-**Incorrect (shell methods with tainted input):**
+Pass input as data through an environment variable or standard input, and keep the script text constant.
 
-```ruby
-def read_file(params)
-    Shell.cat(params[:filename])  # VULNERABLE if params is user-controlled
-end
-```
-
-**Correct (use hardcoded or validated paths):**
-
-```ruby
-ALLOWED_FILES = ["/var/log/www/access.log", "/var/log/www/error.log"].freeze
-
-def read_file(requested)
-    path = ALLOWED_FILES.find { |f| f == requested }
-    raise "Unauthorized" unless path
-    Shell.cat(path)
-end
+```python
+subprocess.run(
+    ["sh", "-c", 'sort | uniq -c > "$REPORT"'],  # fixed script
+    env={"REPORT": str(report_path), "PATH": "/usr/bin:/bin"},
+    input=lines,
+    text=True,
+    check=True,
+)
 ```
 
 ---
 
 ## Key Prevention Rules
 
-1. **Never pass user input to shell commands** — no `shell=True`, no shell interpolation
-2. **Use array-form exec APIs** — each argument is passed separately, never interpreted by the shell
-3. **Validate inputs against an allowlist** — if you must run commands, validate the input strictly
-4. **Prefer language-native alternatives** — use library functions (e.g., `os.listdir()`) instead of `ls`
-5. **Run with least privilege** — ensure the process running these commands has minimal OS permissions
+1. **Prefer a library call** — it removes the problem instead of filtering it
+2. **Use argument lists** — never build one command string
+3. **Fix the program name** — users may supply arguments, never the executable
+4. **Guard against leading dashes** — use `--` or reject them
+5. **Allowlist narrow values** — such as a set of formats or a `^[a-z0-9-]{1,40}$` pattern
+6. **Set a timeout and a low-privilege account** — so that a mistake costs less
+7. **Remember Windows** — `.bat` and `.cmd` files are run through `cmd.exe`, which parses arguments again
 
 **References:**
 - [CWE-78: OS Command Injection](https://cwe.mitre.org/data/definitions/78.html)
-- [OWASP Command Injection](https://owasp.org/www-community/attacks/Command_Injection)
-- [OWASP A03:2021 Injection](https://owasp.org/Top10/A03_2021-Injection)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [CWE-88: Argument Injection](https://cwe.mitre.org/data/definitions/88.html)
+- [OWASP OS Command Injection Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)
+- [OWASP A05:2025 Injection](https://top10.owasp.org/2025/A05_2025-Injection/)

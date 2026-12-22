@@ -137,6 +137,21 @@
                 "path": "rules/github-actions.md",
                 "required": false,
                 "description": "GitHub Actions security rules"
+            },
+            {
+                "path": "rules/access-control.md",
+                "required": false,
+                "description": "Access control, IDOR and tenant isolation rules"
+            },
+            {
+                "path": "rules/dependency-supply-chain.md",
+                "required": false,
+                "description": "Dependency supply chain security rules"
+            },
+            {
+                "path": "rules/error-handling-logging.md",
+                "required": false,
+                "description": "Fail-closed error handling and security logging rules"
             }
         ]
     },
@@ -157,7 +172,10 @@
             "terraform",
             "kubernetes",
             "docker",
-            "github actions"
+            "github actions",
+            "access control",
+            "idor",
+            "dependency security"
         ]
     }
 }

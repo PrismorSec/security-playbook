@@ -1,209 +1,155 @@
 ---
 title: Secure Kubernetes Configurations
 impact: HIGH
-impactDescription: Kubernetes misconfigurations enable container escapes, privilege escalation, and host compromise
-tags: security, kubernetes, containers, infrastructure, cwe-250
-attribution: Curated and enhanced for Prismor
+impactDescription: A loose pod spec turns one compromised container into control of the node or the cluster
+tags: security, kubernetes, containers, rbac, networkpolicy, infrastructure, cwe-250, cwe-732, owasp-a02
+attribution: Written for Prismor
 ---
 
 ## Secure Kubernetes Configurations
 
-Security best practices for Kubernetes YAML configurations. Containers should run with minimal permissions as non-root users, host namespaces should not be shared, and secrets must never be stored in plaintext config files.
+Assume that an attacker gets code execution inside a container. The manifest then decides what they can reach: the node, the cluster API, other pods, or nothing much. The defaults are permissive, so most findings are missing lines rather than wrong ones.
+
+**Look for:** a pod with no `securityContext`, host-level access, a mounted service account token that nothing uses, `*` in a Role, and namespaces with no NetworkPolicy.
 
 ---
 
-### Privileged Containers
+### A Hardened Baseline
 
-Running privileged containers grants full host access — treat it like giving root on the node.
+Start from this and remove a line only when the workload fails without it.
 
-**Incorrect:**
 ```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invoices
+  namespace: billing
 spec:
-  containers:
-    - name: nginx
-      image: nginx
+  replicas: 2
+  selector:
+    matchLabels: {app: invoices}
+  template:
+    metadata:
+      labels: {app: invoices}
+    spec:
+      automountServiceAccountToken: false  # unless it calls the Kubernetes API
       securityContext:
-        privileged: true  # VULNERABLE: full host access
-```
-
-**Correct:**
-```yaml
-spec:
-  containers:
-    - name: nginx
-      image: nginx
-      securityContext:
-        privileged: false
-```
-
----
-
-### Run as Non-Root
-
-**Incorrect:**
-```yaml
-spec:
-  securityContext:
-    runAsNonRoot: false  # VULNERABLE: permits root execution
-  containers:
-    - name: redis
-      image: redis
-```
-
-**Correct:**
-```yaml
-spec:
-  securityContext:
-    runAsNonRoot: true
-  containers:
-    - name: nginx
-      image: nginx
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: registry.example.com/invoices@sha256:<digest>
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: scratch
+          emptyDir: {sizeLimit: 64Mi}
 ```
 
 ---
 
-### Prevent Privilege Escalation
+### Settings That Hand Over the Node
 
-**Incorrect:**
-```yaml
-spec:
-  containers:
-    - name: redis
-      image: redis
-      securityContext:
-        allowPrivilegeEscalation: true  # VULNERABLE
-```
+Treat any of these in an application workload as a serious finding:
 
-**Correct:**
-```yaml
-spec:
-  containers:
-    - name: haproxy
-      image: haproxy
-      securityContext:
-        allowPrivilegeEscalation: false
-```
+| Setting | What it gives away |
+|---------|--------------------|
+| `privileged: true` | Nearly all isolation from the host |
+| A `hostPath` volume | Host files. A container runtime socket gives full control of the node |
+| `hostPID: true` | A view of host processes, and with them their environment variables |
+| `hostNetwork: true` | The node's network, including services bound to localhost, and a way past NetworkPolicy |
+| `capabilities.add: [SYS_ADMIN]` | Close to `privileged` |
+
+Node agents such as log collectors sometimes need one of them. Keep those in their own namespace, with few people able to deploy there.
 
 ---
 
-### Host PID / Network / IPC Namespaces
+### Enforce It for the Whole Namespace
 
-Sharing host namespaces allows containers to see all host processes, network interfaces, or shared memory.
+Review catches some mistakes. Admission control catches them all. Pod Security Standards are built in:
 
-**Incorrect:**
-```yaml
-spec:
-  hostPID: true      # VULNERABLE
-  hostNetwork: true  # VULNERABLE
-  hostIPC: true      # VULNERABLE
-  containers:
-    - name: nginx
-      image: nginx
-```
-
-**Correct:**
-```yaml
-spec:
-  # hostPID, hostNetwork, hostIPC default to false — just don't set them
-  containers:
-    - name: nginx
-      image: nginx
-```
-
----
-
-### Docker Socket Exposure
-
-Mounting the Docker socket gives a container full control over the Docker daemon — equivalent to root on the host.
-
-**Incorrect:**
-```yaml
-spec:
-  containers:
-    - name: test-container
-      volumeMounts:
-        - mountPath: /var/run/docker.sock
-          name: docker-sock-volume  # VULNERABLE
-  volumes:
-    - name: docker-sock-volume
-      hostPath:
-        type: File
-        path: /var/run/docker.sock
-```
-
-**Correct:**
-```yaml
-spec:
-  containers:
-    - name: test-container
-      volumeMounts:
-        - mountPath: /data
-          name: data-volume
-  volumes:
-    - name: data-volume
-      emptyDir: {}
-```
-
----
-
-### Secrets Management — No Plaintext in ConfigMaps
-
-**Incorrect (base64 is not encryption):**
 ```yaml
 apiVersion: v1
-kind: Secret
+kind: Namespace
 metadata:
-  name: mysecret
-type: Opaque
-data:
-  USERNAME: Y2FsZWJraW5uZXk=  # Just base64 — anyone with kubectl can decode
-  PASSWORD: UzNjcmV0UGEkJHcwcmQ=
-```
-
-**Correct (use Sealed Secrets or external secrets operator):**
-```yaml
-apiVersion: bitnami.com/v1alpha1
-kind: SealedSecret
-metadata:
-  name: mysecret
-spec:
-  encryptedData:
-    password: AgBy8hCi8...encrypted...
+  name: billing
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
 ```
 
 ---
 
-### Pinned Image Versions
+### Close the Network by Default
 
-**Incorrect:**
+Without a policy, every pod can reach every other pod.
+
 ```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: billing
 spec:
-  containers:
-    - image: nginx         # VULNERABLE: uses latest by default
-    - image: redis:latest  # VULNERABLE: non-deterministic builds
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
 ```
 
-**Correct:**
+Then allow the flows you need, including DNS. Policies have an effect only if the cluster's network plugin enforces them.
+
+---
+
+### Keep RBAC Narrow
+
+**Vulnerable:**
+
 ```yaml
-spec:
-  containers:
-    - image: nginx:1.25.3
-    - image: redis:7.2.4
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
 ```
+
+**Secure:**
+
+```yaml
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [invoices-config]
+    verbs: [get]
+```
+
+Some permissions lead to more: creating pods, reading secrets, and the `bind`, `escalate` and `impersonate` verbs all let the holder gain extra rights.
+
+---
+
+### Handle Secrets Properly
+
+A `Secret` object is base64 text, not encrypted text, so do not commit one to Git. Load values from a secret manager through an operator or CSI driver, turn on encryption at rest for etcd, and mount secrets as files. Environment variables leak more easily through crash reports and child processes.
 
 ---
 
 ## Key Prevention Rules
 
-1. **Never run privileged containers** — `privileged: false` in every securityContext
-2. **Always run as non-root** — `runAsNonRoot: true` at pod or container level
-3. **Block privilege escalation** — `allowPrivilegeEscalation: false` always
-4. **Don't share host namespaces** — `hostPID`, `hostNetwork`, `hostIPC` must all be `false`
-5. **Never mount the Docker socket** — this grants full host control
-6. **Use encrypted secrets** — Sealed Secrets, AWS Secrets Manager CSI driver, or Vault
-7. **Pin image versions** — use specific tags or digests, never `latest`
+1. **Start from the hardened baseline** — and justify each exception
+2. **Turn on the `restricted` standard** — for every application namespace
+3. **Deny network traffic by default** — then open single flows
+4. **Pin images by digest** — a tag can move after your review
+5. **Give each workload its own service account** — and no token unless it needs one
+6. **Set memory limits** — one pod should not starve the node
+7. **Scan manifests in CI** — with a tool such as Trivy, Checkov or kube-linter
 
 **References:**
-- [Kubernetes Security Best Practices](https://kubernetes.io/docs/concepts/security/)
-- [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+- [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
+- [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+- [NSA and CISA Kubernetes Hardening Guide](https://media.defense.gov/2022/Aug/29/2003066362/-1/-1/0/CTR_KUBERNETES_HARDENING_GUIDANCE_1.2_20220829.PDF)
