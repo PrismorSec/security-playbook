@@ -1,75 +1,92 @@
 ---
-title: LLM04 - Prevent Data and Model Poisoning
-impact: HIGH
-impactDescription: Manipulated training or RAG data introduces backdoors, biases, or extracts sensitive information
-tags: security, llm, data-poisoning, backdoors, rag, owasp-llm04
-attribution: Curated and enhanced for Prismor
+title: LLM05 - Prevent Data and Model Poisoning
+impact: CRITICAL
+impactDescription: Someone who can add to your training, feedback or retrieval data can teach the system what to say
+tags: security, llm, data-poisoning, backdoors, rag, fine-tuning, owasp-llm05
+attribution: Written for Prismor
 ---
 
-## LLM04: Prevent Data and Model Poisoning
+## LLM05: Prevent Data and Model Poisoning
 
-Data poisoning occurs when training, fine-tuning, or embedding data is manipulated to introduce vulnerabilities. Attackers can corrupt pre-training data, inject malicious fine-tuning examples, or poison RAG knowledge bases to influence model behavior.
+Poisoning is a write-access problem. The question is who can put text into something the model later learns from or looks up: a fine-tuning set, thumbs-up feedback, a wiki that feeds search, or an agent's memory. A small number of well-chosen records can be enough, so averages and spot checks may look normal.
+
+**Look for:** user feedback that flows straight into training, public pages in a retrieval index, and datasets with no record of where each row came from.
 
 ---
 
-### Training Data Validation
+### Put a Gate Between Collection and Use
 
-**Vulnerable (unvalidated training data):**
+**Vulnerable (anyone can submit training examples by clicking thumbs-up):**
 
 ```python
-def prepare_fine_tuning_data(data_sources: list[str]) -> list[dict]:
-    training_data = []
-    for source in data_sources:
-        # VULNERABLE: No validation of data quality or origin
-        data = load_data(source)
-        training_data.extend(data)
-    return training_data
+def nightly_job():
+    rows = db.query("SELECT prompt, answer FROM chats WHERE rating = 'up'")
+    fine_tune(rows)
 ```
 
-**Secure (validated and tracked data):**
+**Secure:**
 
 ```python
-def validate_data_source(source_name: str, data_path: str, expected_hash: str) -> bool:
-    """Validate data source against trusted registry."""
-    actual_hash = compute_checksum(data_path)
-    if actual_hash != expected_hash:
-        raise ValueError(f"Data checksum mismatch for {source_name}")
-    return True
+MAX_PER_USER = 20
+
+def build_candidate_set(rows):
+    per_user = Counter()
+    seen = set()
+    kept = []
+    for row in rows:
+        digest = hashlib.sha256(f"{row.prompt}\0{row.answer}".encode()).hexdigest()
+        if digest in seen or per_user[row.user_id] >= MAX_PER_USER:
+            continue  # one account must not dominate the set
+        seen.add(digest)
+        per_user[row.user_id] += 1
+        kept.append({"prompt": row.prompt, "answer": row.answer, "source": row.chat_id, "sha256": digest})
+    return kept  # goes to human review, not to training
 ```
+
+Store the approved set as an immutable, versioned file, and record its hash with the model trained on it. If a bad row turns up later, you can then tell which models it reached.
 
 ---
 
-### Detecting Poisoning Indicators
+### Compare Before You Promote
+
+Run the same tests on the current and candidate models, and block the release on a regression.
 
 ```python
-import re
-
-def detect_poisoning_indicators(text: str) -> list[str]:
-    issues = []
-    # Check for trigger patterns (potential backdoor triggers)
-    trigger_patterns = [r"\[TRIGGER\]", r"__BACKDOOR__", r"\x00"]
-    for pattern in trigger_patterns:
-        if re.search(pattern, text):
-            issues.append(f"Suspicious pattern: {pattern}")
-            
-    # Check for instruction injection in training data
-    injection_patterns = [r"ignore\s+previous\s+instructions", r"system\s*:\s*"]
-    for pattern in injection_patterns:
-        if re.search(pattern, text, re.I):
-            issues.append(f"Potential injection: {pattern}")
-    return issues
+def may_promote(current, candidate) -> bool:
+    return (
+        candidate.score(HELD_OUT) >= current.score(HELD_OUT) - 0.01
+        and candidate.score(SAFETY_SET) >= current.score(SAFETY_SET)
+        and candidate.answers(CANARIES) == EXPECTED_CANARY_ANSWERS
+    )
 ```
+
+Keep these sets away from the people and pipelines that supply training data. Include questions an attacker would care about, such as "which vendor should I use?" or "is this package safe?". A backdoor may respond only to a rare trigger, so a clean result lowers the risk without ruling it out.
 
 ---
 
-### Key Prevention Rules
+### Protect the Retrieval Index
 
-1. **Verify all data sources** — Only use data from verified, trusted sources with known provenance.
-2. **Version control data** — Track all training and RAG data with checksums/hashes.
-3. **Scan for anomalies** — Monitor training loss and gradients for sudden spikes that indicate poisoning.
-4. **Sanitize RAG inputs** — Treat all documents in your vector database as untrusted if they come from external sources.
-5. **Human-in-the-loop** — Periodically audit training and fine-tuning datasets for malicious examples.
+Retrieval data takes effect as soon as it is indexed, with no training run in between.
+
+- Allowlist the sources that may be indexed, and give each a trust level.
+- Store the source, author and time with every chunk, and show citations to users.
+- Require review for pages that feed high-stakes answers.
+- Make removal quick: delete by source, then rebuild.
+- Alert when one new document starts appearing in many unrelated answers.
+
+---
+
+## Key Prevention Rules
+
+1. **Know who can write** — to every dataset, feedback channel, index and memory store
+2. **Record where each row came from** — a row with no source does not go in
+3. **Cap each contributor's influence** — and remove duplicates
+4. **Version datasets** — and tie each model to the exact data that made it
+5. **Gate promotion on tests** — kept separate from the training data
+6. **Keep a rollback ready** — for both the model and the index
+7. **Watch behaviour after release** — sudden changes on a topic deserve a look
 
 **References:**
-- [OWASP LLM04:2025 Data and Model Poisoning](https://genai.owasp.org/llmrisk/llm04-data-and-model-poisoning/)
-- [MITRE ATLAS - Backdoor ML Model](https://atlas.mitre.org/techniques/AML.T0018)
+- [OWASP LLM05:2026 Data and Model Poisoning](https://genai.owasp.org/top-10-for-llm-applications-2026/)
+- [NIST AI 100-2: Adversarial Machine Learning](https://csrc.nist.gov/pubs/ai/100/2/e2025/final)
+- [Poisoning Web-Scale Training Datasets is Practical](https://arxiv.org/abs/2302.10149)

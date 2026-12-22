@@ -1,118 +1,117 @@
 ---
 title: Secure JWT Authentication
 impact: HIGH
-impactDescription: Authentication bypass and token forgery — attackers can impersonate any user
-tags: security, authentication, jwt, cwe-287, cwe-347, owasp-a07
-attribution: Curated and enhanced for Prismor
+impactDescription: A token that is read but not verified lets anyone sign in as anyone
+tags: security, authentication, jwt, oauth, cwe-287, cwe-347, cwe-613, owasp-a07
+attribution: Written for Prismor
 ---
 
 ## Secure JWT Authentication
 
-JSON Web Tokens (JWT) are widely used for authentication and authorization. The most critical JWT vulnerability is **decoding tokens without verifying their signatures**, which allows attackers to forge tokens with arbitrary claims (e.g., `isAdmin: true`) and impersonate any user.
+A JWT is readable text with a signature attached. Until you verify that signature, the claims are only what the sender typed. After you verify it, you still need to know who issued the token, which service it was meant for, and whether it is still valid.
 
-Related CWEs: CWE-287 (Improper Authentication), CWE-345 (Insufficient Verification of Data Authenticity), CWE-347 (Improper Verification of Cryptographic Signature).
+**Look for:** `decode` where `verify` was meant, an algorithm taken from the token's own header, no audience check, and tokens that last for weeks.
 
 ---
 
-### JavaScript (jsonwebtoken)
+### Verify Before Reading
 
-**Incorrect (decode without verify — signature never checked):**
+**Vulnerable (`decode` never looks at the signature):**
+
 ```javascript
-const jwt = require('jsonwebtoken');
-
-function getUserData(token) {
-    const decoded = jwt.decode(token, true);  // VULNERABLE: no signature check
-    if (decoded.isAdmin) {
-        return getAdminData();
-    }
-}
+app.use((req, res, next) => {
+  req.user = jwt.decode(req.cookies.session);
+  next();
+});
 ```
 
-**Correct (verify before using claims):**
+**Secure:**
+
 ```javascript
-const jwt = require('jsonwebtoken');
-
-function getUserData(token, secretKey) {
-    // Throws if signature is invalid or token is expired
-    jwt.verify(token, secretKey);
-    const decoded = jwt.decode(token, true);
-    if (decoded.isAdmin) {
-        return getAdminData();
-    }
-}
+app.use((req, res, next) => {
+  try {
+    req.user = jwt.verify(req.cookies.session, PUBLIC_KEY, {
+      algorithms: ['ES256'],
+      issuer: 'https://login.example.com',
+      audience: 'billing-api',
+    });
+    next();
+  } catch {
+    res.sendStatus(401);
+  }
+});
 ```
 
 ---
 
-### Python (PyJWT)
+### Fix the Algorithm Yourself
 
-**Incorrect (verify_signature disabled):**
+The token's header names an algorithm, but the sender wrote that header. If your code follows it, an attacker can choose `none`, or can switch from RS256 to HS256 so that your public key is used as a shared secret.
+
+**Vulnerable:**
+
 ```python
-import jwt
-
-def get_user_claims(token, key):
-    decoded = jwt.decode(token, key, options={"verify_signature": False})  # VULNERABLE
-    return decoded
+alg = jwt.get_unverified_header(token)["alg"]
+claims = jwt.decode(token, key, algorithms=[alg])
 ```
 
-**Correct (signature always verified):**
-```python
-import jwt
+**Secure:**
 
-def get_user_claims(token, key):
-    decoded = jwt.decode(token, key, algorithms=["HS256"])  # Safe: verifies signature
-    return decoded
+```python
+claims = jwt.decode(
+    token,
+    key,
+    algorithms=["ES256"],
+    issuer="https://login.example.com",
+    audience="billing-api",
+    options={"require": ["exp", "iss", "aud", "sub"]},
+)
 ```
+
+The Java equivalent with `com.auth0:java-jwt`:
+
+```java
+JWTVerifier verifier = JWT.require(Algorithm.ECDSA256(publicKey))
+    .withIssuer("https://login.example.com")
+    .withAudience("billing-api")
+    .build();
+String userId = verifier.verify(token).getSubject();
+```
+
+If you select a key by `kid`, look it up in your own list. Never use `kid`, `jku` or `x5u` as a path, a query value or a URL to fetch.
 
 ---
 
-### Java (auth0 java-jwt)
+### Plan for Revocation
 
-**Incorrect (JWT.decode without verification):**
-```java
-import com.auth0.jwt.JWT;
-import com.auth0.jwt.interfaces.DecodedJWT;
+A signed token stays valid until it expires, even after the user signs out or is removed.
 
-public class TokenHandler {
-    public DecodedJWT getUserClaims(String token) {
-        DecodedJWT jwt = JWT.decode(token);  // VULNERABLE: no signature check
-        return jwt;
-    }
-}
-```
+- Keep access tokens short, around 5 to 15 minutes.
+- Keep refresh tokens on the server, replace them on each use, and end the whole session if an old one appears again.
+- Recheck roles in the database for sensitive actions, because the token shows what was true when it was issued.
 
-**Correct (verify before extracting claims):**
-```java
-import com.auth0.jwt.JWT;
-import com.auth0.jwt.algorithms.Algorithm;
-import com.auth0.jwt.interfaces.DecodedJWT;
-import com.auth0.jwt.interfaces.JWTVerifier;
+If one web application is both the issuer and the only consumer, a plain server-side session is simpler and can be revoked at once.
 
-public class TokenHandler {
-    public DecodedJWT getUserClaims(String token, String secret) {
-        Algorithm algorithm = Algorithm.HMAC256(secret);
-        JWTVerifier verifier = JWT.require(algorithm)
-            .withIssuer("auth0")
-            .build();
-        DecodedJWT jwt = verifier.verify(token);  // Throws if invalid
-        return jwt;
-    }
-}
-```
+---
+
+### Store Tokens Carefully
+
+In browsers, prefer a cookie set with `HttpOnly`, `Secure` and `SameSite=Lax`, and add CSRF protection (see `csrf.md`). Any script on the page can read `localStorage`. Do not put secrets or personal data in claims, since anyone who holds the token can read them.
 
 ---
 
 ## Key Prevention Rules
 
-1. **Always verify before decoding** — use `jwt.verify()` / `verifier.verify()`, never bare `jwt.decode()` for untrusted tokens
-2. **Never use `alg: none`** — reject tokens with `alg: none` which have no signature
-3. **Specify allowed algorithms** — always pass an explicit algorithm list, never accept any algorithm the token claims
-4. **Validate standard claims** — check `exp` (expiration), `iss` (issuer), and `aud` (audience)
-5. **Use strong secrets** — use at least 256-bit secrets for HMAC; prefer RS256 for distributed systems
-6. **Store secrets securely** — use environment variables or a secret manager, never hardcode signing keys
+1. **Call the verifying function** — and reject the request if it throws
+2. **Hard-code the accepted algorithms** — one is usually enough
+3. **Check issuer, audience and expiry** — a valid token for another service is not valid for yours
+4. **Use strong keys** — asymmetric keys, or at least 256 random bits for HS256
+5. **Rotate keys** — accept the old and new keys for a short overlap
+6. **Keep access tokens short-lived** — and make refresh tokens revocable
+7. **Test bad tokens** — expired, wrong audience, changed payload and `alg: none` must all return 401
 
 **References:**
-- [OWASP A07:2021 Identification and Authentication Failures](https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/)
-- [CWE-347: Improper Verification of Cryptographic Signature](https://cwe.mitre.org/data/definitions/347)
-- [jwt.io — Introduction to JWT](https://jwt.io/introduction)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725)
+- [CWE-347: Improper Verification of Cryptographic Signature](https://cwe.mitre.org/data/definitions/347.html)
+- [CWE-613: Insufficient Session Expiration](https://cwe.mitre.org/data/definitions/613.html)
+- [OWASP A07:2025 Authentication Failures](https://top10.owasp.org/2025/A07_2025-Authentication_Failures/)

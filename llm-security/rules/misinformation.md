@@ -1,12 +1,12 @@
 ---
-title: LLM09 - Mitigate Hallucinations
+title: LLM07 - Mitigate Hallucinations
 impact: MEDIUM
 impactDescription: LLMs generating false but plausible-sounding information leads to user harm, legal liability, and brand damage
-tags: security, llm, hallucinations, rag, fact-checking, owasp-llm09
+tags: security, llm, hallucinations, rag, fact-checking, owasp-llm07
 attribution: Curated and enhanced for Prismor
 ---
 
-## LLM09: Mitigate Misinformation and Hallucinations
+## LLM07: Mitigate Misinformation and Hallucinations
 
 Hallucinations occur when LLMs generate fabricated facts. While not always a direct security breach, they can be weaponized or lead to unsafe actions in critical domains like medical or legal advice.
 
@@ -45,5 +45,5 @@ def answer_with_grounding(query: str):
 5. **Human review** — For critical outputs, implement a human-in-the-loop review process.
 
 **References:**
-- [OWASP LLM09:2025 Misinformation](https://genai.owasp.org/llmrisk/llm09-misinformation/)
+- [OWASP LLM07:2026 Misinformation](https://genai.owasp.org/top-10-for-llm-applications-2026/)
 - [RAG for Grounded Generation](https://arxiv.org/abs/2005.11401)

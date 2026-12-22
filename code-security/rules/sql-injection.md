@@ -1,238 +1,118 @@
 ---
 title: Prevent SQL Injection
 impact: CRITICAL
-impactDescription: Attackers can read, modify, or delete database data
-tags: security, sql, database, cwe-89, owasp-a03
-attribution: Curated and enhanced for Prismor
+impactDescription: An attacker who can change the shape of a query can read, alter or destroy the data behind it
+tags: security, sql, database, orm, cwe-89, owasp-a05
+attribution: Written for Prismor
 ---
 
 ## Prevent SQL Injection
 
-SQL injection allows attackers to manipulate database queries by injecting malicious SQL through user input. Never concatenate user input into SQL queries — always use parameterized queries or prepared statements.
+A database cannot tell which part of a query string you wrote and which part came from a user. Bound parameters solve this by sending the two separately, so a value stays a value whatever characters it contains.
 
-**Vulnerable patterns:** String concatenation (`+`), format strings (`.format()`, `%`, f-strings, `String.Format()`), template literals with variables.
-
----
-
-### Python (psycopg2)
-
-**Incorrect (string concatenation):**
-
-```python
-import psycopg2
-
-def get_user(user_input):
-    conn = psycopg2.connect("dbname=test")
-    cur = conn.cursor()
-    query = "SELECT * FROM users WHERE name = '" + user_input + "'"
-    cur.execute(query)
-```
-
-**Incorrect (format string):**
-
-```python
-def get_user(user_input):
-    cur.execute("SELECT * FROM users WHERE id = {}".format(user_input))
-```
-
-**Incorrect (f-string):**
-
-```python
-def get_user(user_input):
-    cur.execute(f"SELECT * FROM users WHERE id = {user_input}")
-```
-
-**Correct (parameterized query):**
-
-```python
-def get_user(user_input):
-    conn = psycopg2.connect("dbname=test")
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM users WHERE name = %s", [user_input])
-```
+**Look for:** any SQL text built with string joins, templates or format calls, `raw` and `execute` escape hatches in an ORM, and column names or sort orders taken from the request.
 
 ---
 
-### JavaScript / Node.js (pg)
+### Bind Every Value
 
-**Incorrect (template literal with variable):**
+**Vulnerable (a search term containing a quote can add its own `UNION`):**
+
+```python
+rows = db.execute(f"SELECT title, price FROM listings WHERE title LIKE '%{q}%'")
+```
+
+**Secure:**
+
+```python
+rows = db.execute(
+    "SELECT title, price FROM listings WHERE title LIKE ?",
+    (f"%{q}%",),  # the wildcard belongs to the value, not the SQL
+)
+```
+
+The placeholder differs by driver, but the rule is the same:
+
+| Stack | Bound form |
+|-------|------------|
+| Python `sqlite3` | `execute("... WHERE sku = ?", (sku,))` |
+| Python `psycopg` | `execute("... WHERE sku = %s", (sku,))` (a separate argument, not the `%` operator) |
+| Node `pg` | `query("... WHERE sku = $1", [sku])` |
+| Node `mysql2` | `execute("... WHERE sku = ?", [sku])` |
+| Go `database/sql` | `QueryContext(ctx, "... WHERE sku = $1", sku)` (`?` for MySQL) |
+| Java JDBC | `prepareStatement("... WHERE sku = ?")`, then `setString(1, sku)` |
+| C# | `cmd.Parameters.Add("@sku", SqlDbType.VarChar, 32).Value = sku` |
+| Ruby `pg` | `exec_params("... WHERE sku = $1", [sku])` |
+| PHP PDO | `prepare("... WHERE sku = :sku")`, then `execute(["sku" => $sku])` |
+
+---
+
+### Choose Identifiers From a Fixed Map
+
+Placeholders cannot stand in for table names, column names or `ASC`/`DESC`. Translate the request into SQL that you wrote.
+
+**Vulnerable:**
 
 ```javascript
-const { Pool } = require('pg')
-const pool = new Pool()
-
-async function getUser(userId) {
-  const sql = `SELECT * FROM users WHERE id = ${userId}`
-  const { rows } = await pool.query(sql)
-  return rows
-}
+const rows = await pool.query(`SELECT * FROM shipments ORDER BY ${req.query.sort}`);
 ```
 
-**Incorrect (string concatenation):**
+**Secure:**
 
 ```javascript
-async function getUser(userId) {
-  const sql = "SELECT * FROM users WHERE id = " + userId
-  const { rows } = await pool.query(sql)
-  return rows
-}
-```
-
-**Correct (parameterized query):**
-
-```javascript
-async function getUser(userId) {
-  const sql = 'SELECT * FROM users WHERE id = $1'
-  const { rows } = await pool.query(sql, [userId])
-  return rows
-}
+const SORTS = new Map([
+  ['newest', 'created_at DESC'],
+  ['cheapest', 'cost_cents ASC'],
+]);
+const orderBy = SORTS.get(req.query.sort) ?? 'created_at DESC';
+const rows = await pool.query(`SELECT * FROM shipments ORDER BY ${orderBy}`);
 ```
 
 ---
 
-### Java (JDBC)
+### Build `IN` Lists With Placeholders
 
-**Incorrect (string concatenation with Statement):**
-
-```java
-public ResultSet getUser(String input) throws SQLException {
-    Statement stmt = connection.createStatement();
-    String sql = "SELECT * FROM users WHERE name = '" + input + "'";
-    return stmt.executeQuery(sql);
-}
-```
-
-**Incorrect (String.format):**
-
-```java
-public ResultSet getUser(String input) throws SQLException {
-    Statement stmt = connection.createStatement();
-    return stmt.executeQuery(String.format("SELECT * FROM users WHERE name = '%s'", input));
-}
-```
-
-**Correct (PreparedStatement with parameters):**
-
-```java
-public ResultSet getUser(String input) throws SQLException {
-    PreparedStatement pstmt = connection.prepareStatement(
-        "SELECT * FROM users WHERE name = ?");
-    pstmt.setString(1, input);
-    return pstmt.executeQuery();
-}
+```python
+def shipments_by_id(db, ids: list[int]):
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)  # only question marks reach the SQL text
+    return db.execute(f"SELECT id, status FROM shipments WHERE id IN ({marks})", ids).fetchall()
 ```
 
 ---
 
-### Go (database/sql)
+### Watch the ORM Escape Hatches
 
-**Incorrect (string concatenation):**
+ORMs bind values for you until you hand them raw text.
 
-```go
-func getUser(db *sql.DB, userInput string) {
-    query := "SELECT * FROM users WHERE name = '" + userInput + "'"
-    db.Query(query)
-}
+**Vulnerable:**
+
+```python
+Listing.objects.raw(f"SELECT * FROM listings WHERE region = '{region}'")
 ```
 
-**Incorrect (fmt.Sprintf):**
+**Secure:**
 
-```go
-func getUser(db *sql.DB, email string) {
-    query := fmt.Sprintf("SELECT * FROM users WHERE email = '%s'", email)
-    db.Query(query)
-}
+```python
+Listing.objects.filter(region=region)
+Listing.objects.raw("SELECT * FROM listings WHERE region = %s", [region])  # when raw is needed
 ```
 
-**Correct (parameterized query):**
-
-```go
-func getUser(db *sql.DB, userInput string) {
-    db.Query("SELECT * FROM users WHERE name = $1", userInput)
-}
-```
-
----
-
-### Ruby (pg gem)
-
-**Incorrect (string concatenation):**
-
-```ruby
-def get_user(user_input)
-  conn = PG.connect(dbname: 'test')
-  query = "SELECT * FROM users WHERE name = '" + user_input + "'"
-  conn.exec(query)
-end
-```
-
-**Incorrect (string interpolation):**
-
-```ruby
-def get_user(user_input)
-  conn = PG.connect(dbname: 'test')
-  conn.exec("SELECT * FROM users WHERE name = '#{user_input}'")
-end
-```
-
-**Correct (parameterized query):**
-
-```ruby
-def get_user(user_input)
-  conn = PG.connect(dbname: 'test')
-  conn.exec_params('SELECT * FROM users WHERE name = $1', [user_input])
-end
-```
-
----
-
-### C# (SqlCommand)
-
-**Incorrect (String.Format):**
-
-```csharp
-public void GetUser(string userInput)
-{
-    SqlCommand command = connection.CreateCommand();
-    command.CommandText = String.Format(
-        "SELECT * FROM users WHERE name = '{0}'", userInput);
-}
-```
-
-**Incorrect (string concatenation):**
-
-```csharp
-public void GetUser(string userInput)
-{
-    SqlCommand command = new SqlCommand(
-        "SELECT * FROM users WHERE name = '" + userInput + "'");
-}
-```
-
-**Correct (SqlParameter):**
-
-```csharp
-public void GetUser(string userInput)
-{
-    string sql = "SELECT * FROM users WHERE name = @Name";
-    SqlCommand command = new SqlCommand(sql);
-    command.Parameters.Add("@Name", SqlDbType.NVarChar);
-    command.Parameters["@Name"].Value = userInput;
-}
-```
+The same applies to `whereRaw`, `$queryRawUnsafe`, `text()` and to stored procedures that build SQL inside the database.
 
 ---
 
 ## Key Prevention Rules
 
-1. **Never concatenate user input** into SQL strings
-2. **Use parameterized queries** with placeholders (`?`, `$1`, `@param`, `%s`)
-3. **Use prepared statements** which separate SQL logic from data
-4. **Use ORM methods** that handle parameterization automatically
-5. **Validate and sanitize** input as defense in depth
+1. **Bind values, always** — including values read back from your own database, which a user may have written earlier
+2. **Map identifiers** — never accept a table, column or sort direction directly
+3. **Do not escape by hand** — quoting rules differ by database and by character set
+4. **Review raw calls** — search for them in every change that touches data access
+5. **Limit the database account** — an app that only reads one schema should not be able to drop tables
+6. **Hide database errors** — they tell an attacker how the query is built
 
 **References:**
 - [CWE-89: SQL Injection](https://cwe.mitre.org/data/definitions/89.html)
-- [OWASP SQL Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
-- [OWASP A03:2021 Injection](https://owasp.org/Top10/A03_2021-Injection/)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [OWASP Query Parameterization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html)
+- [OWASP A05:2025 Injection](https://top10.owasp.org/2025/A05_2025-Injection/)

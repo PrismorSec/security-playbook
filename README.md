@@ -26,9 +26,8 @@ For Cursor/Windsurf, add the same line to `.cursorrules` or `.windsurfrules`.
 |-------|-------------|
 | [`behavioral-security/`](behavioral-security/SKILL.md) | Guardrails the agent enforces on itself — blocks destructive commands, protects secrets, resists prompt injection |
 | [`code-security/`](code-security/SKILL.md) | OWASP Top 10 secure coding rules across Python, JS, Go, Java, C/C++, plus Docker, K8s, Terraform |
-| [`llm-security/`](llm-security/SKILL.md) | OWASP Top 10 for LLM Applications 2025 — prompt injection, excessive agency, data poisoning, RAG security |
+| [`llm-security/`](llm-security/SKILL.md) | OWASP Top 10 for LLM Applications 2026 — prompt injection, excessive agency, data poisoning, RAG security, plus agents and MCP |
 | [`static-analysis/`](static-analysis/SKILL.md) | How to run scans, write custom Semgrep rules, and enforce patterns in CI |
-| [`semgrep/`](semgrep/) | Ready-to-use Semgrep rule configurations |
 
 The single entry point is [`security.md`](security.md) — point your agent there and it will load what it needs.
 
@@ -96,28 +95,30 @@ Guardrails the agent enforces on itself during any session:
 
 OWASP Top 10 rules with vulnerable/secure code examples across languages:
 
-**Critical**: SQL Injection, Command Injection, XSS, Path Traversal, Hardcoded Secrets, XXE, Insecure Deserialization, Code Injection, Memory Safety
+**Critical**: SQL Injection, Command Injection, XSS, Path Traversal, Hardcoded Secrets, XXE, Insecure Deserialization, Code Injection, Memory Safety, Access Control, Dependency Supply Chain
 
-**High**: Insecure Crypto, SSRF, Insecure Transport, JWT Issues, CSRF, Prototype Pollution, Unsafe Functions
+**High**: Insecure Crypto, SSRF, Insecure Transport, JWT Issues, CSRF, Prototype Pollution, Unsafe Functions, Error Handling and Logging
 
 **Infrastructure**: AWS/Azure/GCP Terraform, Kubernetes manifests, Dockerfiles, GitHub Actions workflows
 
 ### LLM Security
 
-OWASP Top 10 for LLM Applications 2025:
+OWASP Top 10 for LLM Applications 2026:
 
 | # | Vulnerability | Severity |
 |---|--------------|----------|
 | LLM01 | Prompt Injection | CRITICAL |
 | LLM02 | Sensitive Information Disclosure | CRITICAL |
-| LLM03 | Supply Chain | CRITICAL |
-| LLM04 | Data and Model Poisoning | CRITICAL |
-| LLM05 | Improper Output Handling | CRITICAL |
-| LLM06 | Excessive Agency | HIGH |
-| LLM07 | System Prompt Leakage | HIGH |
-| LLM08 | Vector and Embedding Weaknesses | HIGH |
-| LLM09 | Misinformation | MEDIUM |
-| LLM10 | Unbounded Consumption | HIGH |
+| LLM03 | Excessive Agency | HIGH |
+| LLM04 | Supply Chain | CRITICAL |
+| LLM05 | Data and Model Poisoning | CRITICAL |
+| LLM06 | Unbounded Consumption | HIGH |
+| LLM07 | Misinformation | MEDIUM |
+| LLM08 | Hidden Context Exposure | HIGH |
+| LLM09 | Vector and Embedding Weaknesses | HIGH |
+| LLM10 | Improper Output Handling | CRITICAL |
+
+It also covers the OWASP Top 10 for Agentic Applications 2026 (ASI01–ASI10) and MCP servers and clients.
 
 ### Static Analysis
 
@@ -132,11 +133,11 @@ Guidance for running Semgrep (and similar) scans and writing custom detection ru
 
 ## Runtime enforcement
 
-The playbook provides agent-readable guidance. For runtime hook enforcement, session telemetry, and advisory correlation, see [Prismor Warden](https://github.com/PrismorSec/prismor):
+The playbook provides agent-readable guidance. For runtime hook enforcement, session telemetry, and advisory correlation, see [Prismor](https://github.com/PrismorSec/prismor):
 
 ```bash
-python3 warden/cli.py install-hooks --agent all --mode enforce
-python3 warden/cli.py sessions
+prismor install-hooks --agent all --mode enforce
+prismor sessions
 ```
 
 ---
@@ -144,16 +145,16 @@ python3 warden/cli.py sessions
 ## Contributing
 
 - New rules go in the appropriate skill directory with a Markdown file under `rules/`
-- Update the skill's `SKILL.md` table to reference the new rule
-- Semgrep rules go in `semgrep/`
+- Add the new rule to the skill's `SKILL.md` and `skill.json`
 - Do not add runtime code here — this repo is agent-readable documentation and configuration only
 
 ---
 
 ## References
 
-- [OWASP Top 10](https://owasp.org/www-project-top-ten/)
-- [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/)
+- [OWASP Top 10:2025](https://top10.owasp.org/2025/)
+- [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/top-10-for-llm-applications-2026/)
+- [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/)
 - [MITRE ATLAS](https://atlas.mitre.org/)
 - [CWE](https://cwe.mitre.org/)
 - [Prismor](https://prismor.dev)

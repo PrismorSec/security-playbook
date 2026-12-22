@@ -1,141 +1,104 @@
 ---
 title: Prevent Cross-Site Request Forgery (CSRF)
 impact: HIGH
-impactDescription: Attackers force authenticated users to perform unwanted actions without their knowledge
-tags: security, csrf, cwe-352, owasp-a01
-attribution: Curated and enhanced for Prismor
+impactDescription: Another website can use a signed-in visitor's browser to change data in your application
+tags: security, csrf, cookies, samesite, cwe-352, owasp-a01
+attribution: Written for Prismor
 ---
 
 ## Prevent Cross-Site Request Forgery (CSRF)
 
-CSRF attacks force authenticated users to execute unwanted state-changing actions on a web application. Since browsers automatically include session cookies with requests, attackers can craft malicious pages that trigger API calls as the victim without their knowledge.
+Browsers attach your cookies to requests that other sites start. If a cookie alone is enough to change something, a hostile page can make that change for any visitor who is signed in to your site.
 
-**Vulnerable patterns:** Disabling CSRF middleware, using `@csrf_exempt`, not calling `protect_from_forgery`.
+**It applies when** the browser sends the credential by itself: cookies, HTTP Basic or client certificates. An API that only accepts an `Authorization` header set by your own code is not exposed.
 
----
-
-### Python / Django
-
-**Incorrect (`@csrf_exempt` disables CSRF protection):**
-```python
-from django.http import HttpResponse
-from django.views.decorators.csrf import csrf_exempt
-
-@csrf_exempt  # VULNERABLE: removes CSRF protection from this view
-def my_view(request):
-    return HttpResponse('Hello world')
-```
-
-**Correct (remove the decorator — Django enables protection by default):**
-```python
-from django.http import HttpResponse
-
-def my_view(request):
-    return HttpResponse('Hello world')  # Safe: Django's CsrfViewMiddleware applies
-```
-
-**References:**
-- [Django CSRF Protection Documentation](https://docs.djangoproject.com/en/stable/ref/csrf/)
+**Look for:** CSRF checks switched off to make a webhook or mobile client work, `GET` routes that change data, and `SameSite=None` cookies.
 
 ---
 
-### JavaScript / Express
+### Keep the Framework's Protection On
 
-**Incorrect (no CSRF middleware):**
-```javascript
-var express = require('express')
-var bodyParser = require('body-parser')
+Django, Rails, Laravel and Spring Security ship with CSRF protection. The usual bug is an exemption that is too wide.
 
-var app = express()
+**Vulnerable (one webhook needed an exemption, so everything lost protection):**
 
-app.post('/process', bodyParser.urlencoded({ extended: false }), function(req, res) {
-    res.send('data is being processed')  // VULNERABLE: no CSRF token required
-})
-```
-
-**Correct (use csurf middleware):**
-```javascript
-var csrf = require('csurf')
-var express = require('express')
-
-var app = express()
-app.use(csrf({ cookie: true }))  // Safe: requires valid CSRF token on state-changing requests
-```
-
-**References:**
-- [csurf npm package](https://www.npmjs.com/package/csurf)
-
----
-
-### Java / Spring Security
-
-**Incorrect (explicitly disabling CSRF):**
 ```java
-@Configuration
-@EnableWebSecurity
-public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
-    @Override
-    protected void configure(HttpSecurity http) throws Exception {
-        http
-            .csrf().disable()  // VULNERABLE: disables CSRF protection globally
-            .authorizeRequests()
-                .antMatchers("/", "/home").permitAll()
-                .anyRequest().authenticated();
-    }
-}
+http.csrf(csrf -> csrf.disable());
 ```
 
-**Correct (CSRF protection enabled by default — just don't disable it):**
+**Secure (exempt only the route that checks a signature instead):**
+
 ```java
-@Configuration
-@EnableWebSecurity
-public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
-    @Override
-    protected void configure(HttpSecurity http) throws Exception {
-        http
-            .authorizeRequests()
-                .antMatchers("/", "/home").permitAll()
-                .anyRequest().authenticated();
-        // Spring Security enables CSRF by default — no need to configure it
-    }
-}
+http.csrf(csrf -> csrf.ignoringRequestMatchers("/webhooks/payments"));
 ```
 
 ---
 
-### Ruby / Rails
+### Where the Framework Has None
 
-**Incorrect (controller without protect_from_forgery):**
-```ruby
-class DangerousController < ActionController::Base
-    # VULNERABLE: no CSRF protection
-    puts "do more stuff"
-end
+Express has no built-in protection, and the once-common `csurf` package is deprecated. Current browsers say where a request came from, so the server can refuse cross-site changes:
+
+```javascript
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+const OWN_ORIGIN = 'https://app.example.com';
+
+function blockCrossSite(req, res, next) {
+  if (SAFE.has(req.method)) return next();
+  const site = req.get('Sec-Fetch-Site');
+  // Older browsers do not send Sec-Fetch-Site, so fall back to Origin
+  const ok = site ? site === 'same-origin' : req.get('Origin') === OWN_ORIGIN;
+  return ok ? next() : res.sendStatus(403);
+}
+
+app.use(blockCrossSite);
 ```
 
-**Correct (include protect_from_forgery):**
-```ruby
-class SafeController < ActionController::Base
-    protect_from_forgery with: :exception
+Mount it before the routes. Clients that are not browsers send neither header, so give them token authentication on separate routes.
 
-    puts "do more stuff"
-end
+Go 1.25 and later include the same idea as `http.CrossOriginProtection`.
+
+---
+
+### Set the Cookie Attributes
+
+```http
+Set-Cookie: __Host-session=<random>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-**References:**
-- [Rails ActionController RequestForgeryProtection](https://api.rubyonrails.org/classes/ActionController/RequestForgeryProtection/ClassMethods.html)
+`SameSite=Lax` stops cookies on cross-site `POST` requests. Use it as a second layer: it does not protect against a compromised sibling subdomain, and it still sends cookies when a user follows a link.
+
+---
+
+### Never Change Data on GET
+
+**Vulnerable (an image tag on any site can trigger it):**
+
+```python
+@app.get("/team/<int:team_id>/leave")
+def leave_team(team_id): ...
+```
+
+**Secure:**
+
+```python
+@app.post("/team/<int:team_id>/leave")
+def leave_team(team_id): ...
+```
 
 ---
 
 ## Key Prevention Rules
 
-1. **Use CSRF tokens** — require a unique, secret, unpredictable token on every state-changing request
-2. **Never disable CSRF middleware** — `@csrf_exempt`, `.csrf().disable()`, removing `protect_from_forgery` all create vulnerabilities
-3. **Use SameSite cookies** — set `SameSite=Strict` or `SameSite=Lax` on session cookies as defense in depth
-4. **Verify Origin/Referer headers** — for APIs, validate that request origin matches expected domain
-5. **Exempt only truly stateless endpoints** — REST APIs using tokens (not cookies) may be exempt, but cookie-authenticated endpoints must have CSRF protection
+1. **Leave the default on** — and exempt single routes, never the whole application
+2. **Use `POST`, `PUT`, `PATCH` or `DELETE` for changes** — `GET` must be safe to repeat
+3. **Check the request's origin or a token** — on every request that changes data
+4. **Set `SameSite`** — as an extra layer, not the only one
+5. **Protect the login form too** — otherwise an attacker can sign a victim in to the attacker's account
+6. **Ask again for the password or a passkey** — before email, password or payout changes
+7. **Fix XSS first** — a script on your own page passes every CSRF check
 
 **References:**
-- [CWE-352: CSRF](https://cwe.mitre.org/data/definitions/352.html)
+- [CWE-352: Cross-Site Request Forgery](https://cwe.mitre.org/data/definitions/352.html)
 - [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [MDN: Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site)
+- [OWASP A01:2025 Broken Access Control](https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/)

@@ -1,189 +1,102 @@
 ---
 title: Avoid Unsafe Functions
 impact: HIGH
-impactDescription: Unsafe functions with no bounds checking lead to buffer overflows, memory corruption, and arbitrary code execution
-tags: security, unsafe-functions, memory, c, cpp, cwe-120, cwe-676
-attribution: Curated and enhanced for Prismor
+impactDescription: Some standard functions cannot be called safely, or are safe only with care that is easy to forget
+tags: security, unsafe-functions, c, cpp, php, python, go, rust, cwe-120, cwe-242, cwe-377, cwe-676
+attribution: Written for Prismor
 ---
 
 ## Avoid Unsafe Functions
 
-Certain functions in various programming languages are inherently dangerous because they do not perform boundary checks, can lead to buffer overflows, have been deprecated, or bypass type safety mechanisms. Using these functions can result in security vulnerabilities, memory corruption, and arbitrary code execution.
+Some functions have a design flaw that no amount of care repairs. Others work only when the caller remembers an extra step. Replace the first kind on sight, and wrap the second kind once.
+
+For the reasoning behind buffer and lifetime bugs, see `memory-safety.md`.
 
 ---
 
-### C — Unsafe String Functions
+### C Replacements
 
-**Incorrect (strcat — no bounds checking):**
+| Avoid | Why | Use |
+|-------|-----|-----|
+| `gets` | Has no size parameter, and was removed in C11 | `fgets` |
+| `strcpy`, `strcat`, `sprintf` | Write until the source ends | `snprintf`, and check its result |
+| `strncpy` | May leave the result without a terminator | `snprintf`, or `strlcpy` where available |
+| `scanf("%s")` | Has no limit | `fgets`, then parse |
+| `atoi`, `atol` | Cannot report an error | `strtol`, checking `errno` and the end pointer |
+| `strtok` | Keeps hidden global state | `strtok_r`, or `strtok_s` on Windows |
+| `rand` for secrets | Predictable | `getrandom` or `arc4random_buf` |
+| `tmpnam`, `mktemp` | Another process can take the name first | `mkstemp` |
+
+**Vulnerable:**
+
 ```c
-int bad_strcpy(src, dst) {
-    strcat(dst, src);    // VULNERABLE: no bounds check
-    strncat(dst, src, 100);  // Also vulnerable if n is not properly bounded
-}
+char label[32];
+sprintf(label, "%s/%s", region, host);
 ```
 
-**Correct (use strcat_s with bounds checking):**
+**Secure (a cut-off value is an error, not a surprise):**
+
 ```c
-strcat_s(dst, DST_BUFFER_SIZE, src);  // Safe: fails if result exceeds size
+char label[32];
+int n = snprintf(label, sizeof label, "%s/%s", region, host);
+if (n < 0 || (size_t)n >= sizeof label) return -1;
 ```
 
----
+**Parsing a number properly:**
 
-**Incorrect (strcpy — no bounds checking):**
 ```c
-int bad_strcpy(src, dst) {
-    strcpy(dst, src);    // VULNERABLE
-    strncpy(dst, src, 100);  // Vulnerable if buffer < 100 and dst not null-terminated
-}
-```
-
-**Correct:**
-```c
-strcpy_s(dst, DST_BUFFER_SIZE, src);  // Safe
-```
-
----
-
-**Incorrect (strtok — modifies buffer, not thread-safe):**
-```c
-int bad_code() {
-    char str[DST_BUFFER_SIZE];
-    fgets(str, DST_BUFFER_SIZE, stdin);
-    strtok(str, " ");  // VULNERABLE: not thread-safe, modifies str
-    printf("%s", str);
-    return 0;
-}
-```
-
-**Correct (use strtok_r — reentrant version):**
-```c
-int main() {
-    char str[DST_BUFFER_SIZE];
-    char *dest;
-    fgets(str, DST_BUFFER_SIZE, stdin);
-    strtok_r(str, " ", &dest);  // Safe: reentrant
-    printf("%s", str);
+int read_port(const char *s, long *out) {
+    char *end;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v < 1 || v > 65535) return -1;
+    *out = v;
     return 0;
 }
 ```
 
 ---
 
-**Incorrect (scanf — unbounded string read):**
+### Other Languages
+
+| Language | Avoid | Use |
+|----------|-------|-----|
+| Python | `tempfile.mktemp` | `tempfile.NamedTemporaryFile` or `mkstemp` |
+| Python | `random` for tokens | `secrets` |
+| Python | `assert` for security checks (removed by `python -O`) | `if` and `raise` |
+| Python | `tarfile.extractall` with no filter | `extractall(path, filter="data")` |
+| PHP | `extract($_POST)`, `==` on hashes | Named variables, `hash_equals` |
+| PHP | The `mcrypt_*` functions | `sodium_*` |
+| JavaScript | `Math.random` for tokens | `crypto.randomUUID` or `crypto.getRandomValues` |
+| Go | `math/rand` for tokens, `unsafe.Pointer` in application code | `crypto/rand`, ordinary conversions |
+| Rust | `unsafe` blocks with no stated reason | Safe APIs, or a `// SAFETY:` comment that a reviewer can check |
+
+---
+
+### Enforce It
+
+A list in a document is forgotten, so make the build fail instead. In C, one header can do it:
+
 ```c
-int bad_code() {
-    char str[64];
-    scanf("%s", str);  // VULNERABLE: reads unlimited bytes into 64-byte buffer
-    printf("%s", str);
-    return 0;
-}
+#include <stdio.h>
+#include <string.h>
+#pragma GCC poison gets strcpy strcat sprintf strtok
 ```
 
-**Correct (fgets or bounded scanf):**
-```c
-int main() {
-    char str[64];
-    fgets(str, sizeof(str), stdin);  // Safe: bounded read
-    printf("%s", str);
-    return 0;
-}
-```
+Elsewhere, use a linter: Ruff's `S` rules for Python, `gosec` for Go, and ESLint's `no-restricted-syntax` for JavaScript.
 
 ---
 
-**Incorrect (gets — never safe, removed from C11):**
-```c
-int bad_code() {
-    char str[64];
-    gets(str);  // VULNERABLE: no bounds — removed from C11 standard
-    printf("%s", str);
-    return 0;
-}
-```
+## Key Prevention Rules
 
-**Correct:**
-```c
-int main() {
-    char str[64];
-    fgets(str, sizeof(str), stdin);  // Safe
-    printf("%s", str);
-    return 0;
-}
-```
-
----
-
-### PHP — Deprecated Crypto (mcrypt)
-
-**Incorrect (deprecated mcrypt functions):**
-```php
-<?php
-mcrypt_ecb(MCRYPT_BLOWFISH, $key, base64_decode($input), MCRYPT_DECRYPT);  // VULNERABLE
-mcrypt_create_iv($iv_size, MCRYPT_RAND);  // VULNERABLE: deprecated
-mdecrypt_generic($td, $c_t);  // VULNERABLE
-```
-
-**Correct (use Sodium or OpenSSL):**
-```php
-<?php
-sodium_crypto_secretbox("Hello World!", $nonce, $key);  // Safe
-openssl_encrypt($plaintext, $cipher, $key, $options=0, $iv, $tag);  // Safe
-```
-
----
-
-### Python — Insecure Tempfile
-
-**Incorrect (tempfile.mktemp — race condition):**
-```python
-import tempfile
-
-x = tempfile.mktemp()        # VULNERABLE: path returned before file is created — TOCTOU
-x = tempfile.mktemp(dir="/tmp")  # VULNERABLE
-```
-
-**Correct (NamedTemporaryFile — atomic creation):**
-```python
-import tempfile
-
-with tempfile.NamedTemporaryFile() as tmp:
-    tmp.write(b"data")  # Safe: file created and opened atomically
-```
-
----
-
-### Go — unsafe Package
-
-**Incorrect (unsafe package bypasses type safety):**
-```go
-import "unsafe"
-
-// VULNERABLE: bypasses Go's type system and memory safety guarantees
-addressHolder := uintptr(unsafe.Pointer(intPtr)) + unsafe.Sizeof(intArray[0])
-intPtr = (*int)(unsafe.Pointer(addressHolder))
-```
-
-**Correct (avoid the unsafe package):**
-```go
-// Use Go's type-safe alternatives for memory operations
-// If you must use unsafe, limit scope and document clearly with security review requirement
-```
-
----
-
-## Unsafe Function Quick Reference
-
-| Language | Avoid | Use Instead |
-|----------|-------|-------------|
-| C | `strcpy`, `strcat`, `gets`, `scanf("%s")` | `strcpy_s`, `strcat_s`, `fgets`, bounded `scanf` |
-| C | `strtok` | `strtok_r` (reentrant) |
-| C | `sprintf` | `snprintf` |
-| PHP | `mcrypt_*` | `sodium_*`, `openssl_*` |
-| Python | `tempfile.mktemp()` | `tempfile.NamedTemporaryFile()` |
-| Go | `unsafe.Pointer` arithmetic | Type-safe operations |
-| Rust | `unsafe {}` blocks | Safe Rust equivalents |
+1. **Replace on sight** — do not argue that this one call is fine
+2. **Check return values** — a safer function that fails silently is not safer
+3. **Treat truncation as failure** — a shortened path or hostname can mean something else
+4. **Use the platform's secure random source** — for tokens, IDs and keys
+5. **Ban the function in CI** — so it does not come back
 
 **References:**
-- [CWE-120: Buffer Copy without Checking Size](https://cwe.mitre.org/data/definitions/120.html)
-- [CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c/SEI+CERT+C+Coding+Standard)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [CWE-242: Use of Inherently Dangerous Function](https://cwe.mitre.org/data/definitions/242.html)
+- [CWE-676: Use of Potentially Dangerous Function](https://cwe.mitre.org/data/definitions/676.html)
+- [CWE-377: Insecure Temporary File](https://cwe.mitre.org/data/definitions/377.html)
+- [Python `tarfile` extraction filters](https://docs.python.org/3/library/tarfile.html#extraction-filters)

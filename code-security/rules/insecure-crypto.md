@@ -2,7 +2,7 @@
 title: Prevent Insecure Cryptography
 impact: HIGH
 impactDescription: Weak algorithms allow attackers to decrypt data, forge signatures, and crack password hashes
-tags: security, crypto, cwe-327, cwe-328, owasp-a02
+tags: security, crypto, cwe-327, cwe-328, owasp-a04
 attribution: Curated and enhanced for Prismor
 ---
 

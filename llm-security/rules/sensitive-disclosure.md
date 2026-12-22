@@ -150,6 +150,6 @@ If asked about passwords or secrets, redirect the user to IT support.
 6. **Role-based context** — only inject context the current user is authorized to see
 
 **References:**
-- [OWASP LLM02:2025 Sensitive Information Disclosure](https://genai.owasp.org/llmrisk/llm02-sensitive-information-disclosure/)
+- [OWASP LLM02:2026 Sensitive Information Disclosure](https://genai.owasp.org/top-10-for-llm-applications-2026/)
 - [Microsoft Presidio — PII Detection](https://microsoft.github.io/presidio/)
 - [Prismor](https://github.com/PrismorSec/prismor)

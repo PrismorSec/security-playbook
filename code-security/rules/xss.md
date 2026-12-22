@@ -2,7 +2,7 @@
 title: Prevent Cross-Site Scripting (XSS)
 impact: CRITICAL
 impactDescription: Attackers can inject malicious scripts into web pages viewed by other users, stealing session tokens and user data
-tags: security, xss, cwe-79, owasp-a03
+tags: security, xss, cwe-79, owasp-a05
 attribution: Curated and enhanced for Prismor
 ---
 
@@ -82,29 +82,22 @@ function displayRichComment(userInput) {
 
 ### Java (Servlets / JSP)
 
-**Incorrect (raw output without escaping):**
+**Incorrect (JSP expression prints the raw value):**
 
-```java
-protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-    String name = req.getParameter("name");
-    PrintWriter out = resp.getWriter();
-    out.println("<h1>Hello " + name + "</h1>");  // VULNERABLE
-}
+```jsp
+<p>No results for <%= request.getParameter("q") %></p>
+<a href="/search?q=<%= request.getParameter("q") %>">Retry</a>
 ```
 
-**Correct (use OWASP Java Encoder):**
+**Correct (OWASP Java Encoder tags, matched to each context):**
 
-```java
-import org.owasp.encoder.Encode;
-
-protected void doGet(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
-    String name = req.getParameter("name");
-    PrintWriter out = resp.getWriter();
-    out.println("<h1>Hello " + Encode.forHtml(name) + "</h1>");  // Safe
-}
+```jsp
+<%@ taglib prefix="e" uri="https://www.owasp.org/index.php/OWASP_Java_Encoder_Project" %>
+<p>No results for <e:forHtml value="${param.q}"/></p>
+<a href="/search?q=<e:forUriComponent value="${param.q}"/>">Retry</a>
 ```
+
+HTML text, attributes, URLs and scripts each need their own encoder.
 
 ---
 
@@ -175,5 +168,5 @@ function Comment({ userContent }) {
 **References:**
 - [CWE-79: Cross-Site Scripting](https://cwe.mitre.org/data/definitions/79.html)
 - [OWASP XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
-- [OWASP A03:2021 Injection](https://owasp.org/Top10/A03_2021-Injection/)
+- [OWASP A05:2025 Injection](https://top10.owasp.org/2025/A05_2025-Injection/)
 - [Prismor](https://github.com/PrismorSec/prismor)

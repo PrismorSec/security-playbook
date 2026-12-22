@@ -1,12 +1,12 @@
 ---
-title: LLM10 - Prevent Unbounded Consumption
+title: LLM06 - Prevent Unbounded Consumption
 impact: HIGH
 impactDescription: Uncontrolled LLM resource usage leads to denial of service, runaway cloud costs, and model theft through repeated extractions
-tags: security, llm, unbounded-consumption, rate-limiting, dos, owasp-llm10
+tags: security, llm, unbounded-consumption, rate-limiting, dos, owasp-llm06
 attribution: Curated and enhanced for Prismor
 ---
 
-## LLM10: Prevent Unbounded Consumption
+## LLM06: Prevent Unbounded Consumption
 
 LLM APIs charge per token and have throughput limits. Without proper controls, a single user or automated attacker can exhaust your budget, degrade service for all users, or perform model theft through systematic extraction.
 
@@ -206,6 +206,6 @@ def run_agent(task: str):
 6. **Implement timeouts** — set connect and response timeouts on all LLM API calls
 
 **References:**
-- [OWASP LLM10:2025 Unbounded Consumption](https://genai.owasp.org/llmrisk/llm10-unbounded-consumption/)
+- [OWASP LLM06:2026 Unbounded Consumption](https://genai.owasp.org/top-10-for-llm-applications-2026/)
 - [OpenAI Usage Limits Documentation](https://platform.openai.com/docs/guides/rate-limits)
 - [Prismor](https://github.com/PrismorSec/prismor)

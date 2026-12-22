@@ -1,143 +1,115 @@
 ---
 title: Prevent Code Injection
 impact: CRITICAL
-impactDescription: Remote code execution via eval/exec allows attackers to run arbitrary code
-tags: security, code-injection, rce, cwe-94, cwe-95, owasp-a03
-attribution: Curated and enhanced for Prismor
+impactDescription: Evaluating text that a user influenced gives them the full power of the application process
+tags: security, code-injection, eval, ssti, rce, cwe-94, cwe-95, cwe-1336, owasp-a05
+attribution: Written for Prismor
 ---
 
 ## Prevent Code Injection
 
-Code injection occurs when an attacker can insert and execute arbitrary code within your application. This includes direct code evaluation (`eval`, `exec`), reflection-based attacks, and dynamic method invocation. These vulnerabilities can lead to complete system compromise, data theft, and remote code execution.
+`eval` is almost always standing in for something smaller: a parser, a lookup table or a template. Find out what the code needs and use that instead.
 
-**Vulnerable patterns:** `eval(user_input)`, `exec(user_input)`, dynamic ScriptEngine evaluation with user data, `shell_exec($user_input)` in PHP.
+**Look for:** `eval`, `exec`, `new Function`, `setTimeout` with a string, `instance_eval`, `ScriptEngine`, templates compiled from user text, and names from a request passed to `getattr`, `send` or `import`.
 
 ---
 
-### Python
+### Replace `eval` With the Right Tool
 
-**Incorrect (eval with user input — RCE):**
+| The code wants to | Use |
+|-------------------|-----|
+| Read structured data | A JSON parser |
+| Read a Python literal | `ast.literal_eval`, with a size limit |
+| Pick an operation by name | A dictionary of functions |
+| Work out a formula | A small expression parser that has no function calls |
+| Fill in a message | A template you wrote, with values passed in |
+
+**Vulnerable (a discount rule typed by a merchant):**
+
 ```python
-def unsafe(request):
-    code = request.POST.get('code')
-    eval(code)  # VULNERABLE: attacker can run any Python code
+price = eval(rule, {"price": price})  # the globals dict is not a sandbox
 ```
 
-**Correct (eval only with static strings, never user input):**
+**Secure (the merchant picks a rule and supplies a number):**
+
 ```python
-# eval is safe only when the string is a hardcoded literal
-eval("x = 1; x = x + 2")
+from decimal import Decimal
 
-# If you need dynamic computation, use ast.literal_eval for simple expressions:
-import ast
-def safe_eval(expression: str):
-    return ast.literal_eval(expression)  # Only evaluates literals, not statements
+RULES = {
+    "percent_off": lambda price, n: price * (100 - n) / 100,
+    "amount_off": lambda price, n: max(price - n, Decimal(0)),
+}
+
+def apply_rule(name: str, price: Decimal, n: Decimal) -> Decimal:
+    if name not in RULES or not 0 <= n <= 100:
+        raise ValueError("unknown rule")
+    return RULES[name](price, n)
 ```
 
 ---
 
-### JavaScript
+### Do Not Dispatch on Raw Names
 
-**Incorrect (eval with dynamic content):**
+**Vulnerable (inherited methods such as `constructor` are reachable):**
+
 ```javascript
-let dynamic = window.prompt()
-eval(dynamic + 'possibly malicious code');  // VULNERABLE
-
-function evalSomething(something) {
-    eval(something);  // VULNERABLE
-}
+const result = reports[req.params.action](req.body);
 ```
 
-**Correct (eval only with static strings):**
+**Secure:**
+
 ```javascript
-// Only safe when the string is a hardcoded literal at call time
-eval('var x = "static strings are okay";');
+const ACTIONS = new Map([
+  ['summary', buildSummary],
+  ['export', buildExport],
+]);
 
-// Better: use JSON.parse for data, or structured function calls
-const result = JSON.parse(userInput);  // Safe for data parsing
+app.post('/reports/:action', (req, res) => {
+  const action = ACTIONS.get(req.params.action);
+  if (!action) return res.sendStatus(404);
+  res.json(action(req.body));
+});
 ```
+
+In Ruby, `public_send(params[:m])` has the same flaw. In Python, so does calling the result of `getattr` with a name from the request.
 
 ---
 
-### Java (ScriptEngine)
+### Never Compile User Text as a Template
 
-**Incorrect (ScriptEngine with user input):**
-```java
-public class ScriptEngineSample {
-    private static ScriptEngineManager sem = new ScriptEngineManager();
-    private static ScriptEngine se = sem.getEngineByExtension("js");
+**Vulnerable (a name containing `{{ }}` becomes template code):**
 
-    public static void scripting(String userInput) throws ScriptException {
-        Object result = se.eval("test=1;" + userInput);  // VULNERABLE
-    }
-}
+```python
+render_template_string("Hello " + display_name)
 ```
 
-**Correct (only evaluate static strings):**
-```java
-public class ScriptEngineSample {
-    public static void scriptingSafe() throws ScriptException {
-        ScriptEngineManager scriptEngineManager = new ScriptEngineManager();
-        ScriptEngine scriptEngine = scriptEngineManager.getEngineByExtension("js");
-        String code = "var test=3;test=test*2;";  // Hardcoded, not user-supplied
-        Object result = scriptEngine.eval(code);
-    }
-}
+**Secure:**
+
+```python
+render_template_string("Hello {{ name }}", name=display_name)
 ```
+
+If customers must write templates, use a language with no code access, such as Liquid or Mustache.
 
 ---
 
-### Ruby
+### When Running User Code Is the Product
 
-**Incorrect (eval with user input):**
-```ruby
-b = params['something']
-eval(b)  # VULNERABLE: executes arbitrary Ruby
-eval(params['cmd'])  # VULNERABLE
-```
-
-**Correct (eval only with static strings):**
-```ruby
-eval("def zen; 42; end")  # Safe: hardcoded string
-```
-
----
-
-### PHP
-
-**Incorrect (exec functions with user input):**
-```php
-exec($user_input);             // VULNERABLE
-passthru($user_input);         // VULNERABLE
-$output = shell_exec($user_input);  // VULNERABLE
-$output = system($user_input, $retval);  // VULNERABLE
-
-$username = $_COOKIE['username'];
-exec("wto -n \"$username\" -g", $ret);  // VULNERABLE: command injection
-```
-
-**Correct (static commands; escape arguments if user data required):**
-```php
-exec('whoami');  // Safe: static command
-
-$fullpath = $_POST['fullpath'];
-$filesize = trim(shell_exec('stat -c %s ' . escapeshellarg($fullpath)));
-// Note: escapeshellarg only escapes — avoid passing user input to exec at all if possible
-```
+Notebooks, plugins and agent code tools need a real boundary: a separate container, microVM or WebAssembly runtime with no secrets, no network by default, and limits on CPU, memory and time. Language-level sandboxes are not enough. Node's own documentation says that its `vm` module is not a security mechanism.
 
 ---
 
 ## Key Prevention Rules
 
-1. **Never pass user input to eval/exec** — treat all user input as untrusted
-2. **Use static strings in eval** — if eval is necessary, only evaluate hardcoded literals
-3. **Validate against a strict allowlist** — if dynamic computation is unavoidable, only allow specific, pre-approved operations
-4. **Use parameterized alternatives** — expression parsers, JSON, or dedicated math libraries instead of eval
-5. **Escape shell arguments** — use `escapeshellarg()` in PHP or equivalent, and prefer array-form subprocess APIs over shell strings
+1. **Remove `eval`** — there is nearly always a parser or a table that fits
+2. **Do not filter for bad words** — encodings and aliases defeat blocklists
+3. **Look names up in a map** — do not reach for attributes directly
+4. **Keep templates constant** — users supply values only
+5. **Isolate code you must run** — at the operating system level
+6. **Treat model-written code as user code** — see `llm-security/rules/output-handling.md`
 
 **References:**
 - [CWE-94: Code Injection](https://cwe.mitre.org/data/definitions/94.html)
 - [CWE-95: Eval Injection](https://cwe.mitre.org/data/definitions/95.html)
-- [OWASP Code Injection](https://owasp.org/www-community/attacks/Code_Injection)
-- [MDN: Never use eval()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval#never_use_eval!)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [CWE-1336: Template Injection](https://cwe.mitre.org/data/definitions/1336.html)
+- [OWASP A05:2025 Injection](https://top10.owasp.org/2025/A05_2025-Injection/)

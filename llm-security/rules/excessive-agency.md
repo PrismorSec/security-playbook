@@ -1,12 +1,12 @@
 ---
-title: LLM06 - Control Excessive Agency
+title: LLM03 - Control Excessive Agency
 impact: HIGH
 impactDescription: LLM agents with too many permissions or insufficient human oversight can take irreversible high-impact actions when manipulated by adversarial inputs
-tags: security, llm, excessive-agency, owasp-llm06, agents
+tags: security, llm, excessive-agency, owasp-llm03, agents
 attribution: Curated and enhanced for Prismor
 ---
 
-## LLM06: Control Excessive Agency
+## LLM03: Control Excessive Agency
 
 Excessive agency occurs when an LLM is granted more permissions, functionality, or autonomy than necessary for the task. This risk is amplified when combined with prompt injection — an attacker who can control the LLM's instructions can also trigger any actions it has access to.
 
@@ -85,7 +85,7 @@ client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 def run_agent(user_request: str):
     # This agent has access to all configured tools with no restrictions
     response = client.messages.create(
-        model="claude-3-opus-20240229",
+        model="claude-opus-5-6",
         max_tokens=4096,
         tools=ALL_TOOLS,  # VULNERABLE: full tool suite, including destructive ops
         messages=[{"role": "user", "content": user_request}]
@@ -109,7 +109,7 @@ def get_tools_for_context(task_type: str) -> list:
 def run_agent(user_request: str, task_type: str = "read_only"):
     tools = get_tools_for_context(task_type)
     response = client.messages.create(
-        model="claude-3-opus-20240229",
+        model="claude-opus-5-6",
         max_tokens=2048,
         tools=tools,  # Scoped to task
         messages=[{"role": "user", "content": user_request}]
@@ -129,7 +129,7 @@ def run_agentic_loop(user_request: str):
 
     while True:
         response = client.messages.create(
-            model="claude-3-opus-20240229",
+            model="claude-opus-5-6",
             max_tokens=4096,
             tools=tools,
             messages=messages
@@ -160,7 +160,7 @@ def run_agentic_loop(user_request: str):
 
     while True:
         response = client.messages.create(
-            model="claude-3-opus-20240229",
+            model="claude-opus-5-6",
             max_tokens=4096,
             tools=tools,
             messages=messages
@@ -200,6 +200,6 @@ def run_agentic_loop(user_request: str):
 6. **Treat tool call parameters as untrusted** — validate inputs before executing; the LLM may have been injected
 
 **References:**
-- [OWASP LLM06:2025 Excessive Agency](https://genai.owasp.org/llmrisk/llm06-excessive-agency/)
+- [OWASP LLM03:2026 Excessive Agency](https://genai.owasp.org/top-10-for-llm-applications-2026/)
 - [Anthropic Agentic Safety Best Practices](https://docs.anthropic.com/claude/docs/agentic-and-multistep-tasks)
 - [Prismor](https://github.com/PrismorSec/prismor)

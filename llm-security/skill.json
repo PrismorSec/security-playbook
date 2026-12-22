@@ -1,7 +1,7 @@
 {
     "name": "llm-security",
     "version": "1.0.0",
-    "description": "Security guidelines for LLM applications based on OWASP Top 10 for LLM 2025. Covers prompt injection, sensitive disclosure, excessive agency, output handling, supply chain, and more.",
+    "description": "Security guidelines for LLM applications, agents and MCP, based on OWASP Top 10 for LLM 2026 and the Agentic Top 10 2026. Covers prompt injection, sensitive disclosure, excessive agency, output handling, supply chain, and more.",
     "author": "prismor",
     "license": "Apache-2.0",
     "homepage": "https://github.com/PrismorSec/prismor",
@@ -27,52 +27,62 @@
             {
                 "path": "rules/prompt-injection.md",
                 "required": false,
-                "description": "LLM01: Prompt injection prevention"
+                "description": "LLM01: Prompt Injection"
             },
             {
                 "path": "rules/sensitive-disclosure.md",
                 "required": false,
-                "description": "LLM02: Sensitive information disclosure prevention"
+                "description": "LLM02: Sensitive Information Disclosure"
             },
             {
                 "path": "rules/supply-chain.md",
                 "required": false,
-                "description": "LLM03: Supply chain security"
+                "description": "LLM04: Supply Chain"
             },
             {
                 "path": "rules/data-poisoning.md",
                 "required": false,
-                "description": "LLM04: Data and model poisoning prevention"
+                "description": "LLM05: Data and Model Poisoning"
             },
             {
                 "path": "rules/output-handling.md",
                 "required": false,
-                "description": "LLM05: Improper output handling prevention"
+                "description": "LLM10: Improper Output Handling"
             },
             {
                 "path": "rules/excessive-agency.md",
                 "required": false,
-                "description": "LLM06: Excessive agency control"
+                "description": "LLM03: Excessive Agency"
             },
             {
                 "path": "rules/system-prompt-leakage.md",
                 "required": false,
-                "description": "LLM07: System prompt leakage prevention"
+                "description": "LLM08: Hidden Context Exposure"
             },
             {
                 "path": "rules/vector-embedding.md",
                 "required": false,
-                "description": "LLM08: Vector and embedding weaknesses"
+                "description": "LLM09: Vector and Embedding Weaknesses"
             },
             {
                 "path": "rules/misinformation.md",
                 "required": false,
-                "description": "LLM09: Misinformation and hallucinations mitigation"
+                "description": "LLM07: Misinformation"
             },
             {
                 "path": "rules/unbounded-consumption.md",
                 "required": false,
-                "description": "LLM10: Unbounded consumption prevention"
+                "description": "LLM06: Unbounded Consumption"
+            },
+            {
+                "path": "rules/agentic-applications.md",
+                "required": false,
+                "description": "ASI01-ASI10: Agentic application security"
+            },
+            {
+                "path": "rules/mcp-security.md",
+                "required": false,
+                "description": "MCP server and client security"
             }
         ]
     },
@@ -89,7 +99,9 @@
             "check llm",
             "llm vulnerability",
             "genai security",
-            "excessive agency"
+            "excessive agency",
+            "mcp security",
+            "agentic security"
         ]
     }
 }

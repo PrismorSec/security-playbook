@@ -1,180 +1,206 @@
 ---
 title: Secure GCP Terraform Configurations
 impact: HIGH
-impactDescription: Cloud misconfigurations in GCP lead to data exposure, privilege escalation, and unauthorized access
-tags: security, terraform, gcp, gke, iam, kubernetes, infrastructure, iac
-attribution: Curated and enhanced for Prismor
+impactDescription: Default service accounts, exported keys and public members give attackers access to a whole project
+tags: security, terraform, gcp, gke, iam, cloud-sql, infrastructure, iac, owasp-a02
+attribution: Written for Prismor
 ---
 
 ## Secure GCP Terraform Configurations
 
-Security best practices for Google Cloud Platform resources provisioned with Terraform.
+Google Cloud permissions flow down from organization to folder to project to resource, so a grant made high up reaches everything below it. Grant low, and give each workload an identity of its own.
 
-### Google Cloud Storage (GCS)
+**Look for:** `allUsers` or `allAuthenticatedUsers`, `roles/owner` or `roles/editor`, `google_service_account_key`, the default Compute Engine service account, and public IP addresses on databases.
 
-**Incorrect:**
+---
+
+### Grant Small Roles on Small Things
+
+**Vulnerable:**
+
 ```hcl
-resource "google_storage_bucket" "insecure" {
-  name     = "example"; location = "EU"
-  uniform_bucket_level_access = false
-}
-resource "google_storage_bucket_iam_member" "public" {
-  role   = "roles/storage.admin"; member = "allUsers"  # Public!
+resource "google_project_iam_member" "thumbnailer" {
+  project = var.project_id
+  role    = "roles/editor"
+  member  = "serviceAccount:${google_service_account.thumbnailer.email}"
 }
 ```
 
-**Correct:**
+**Secure (one role, on one bucket):**
+
 ```hcl
-resource "google_storage_bucket" "secure" {
-  name     = "example"; location = "EU"
-  uniform_bucket_level_access = true
-  versioning { enabled = true }
-  logging { log_bucket = "my-logging-bucket" }
-}
-resource "google_storage_bucket_iam_member" "restricted" {
-  role   = "roles/storage.admin"; member = "user:jane@example.com"
+resource "google_storage_bucket_iam_member" "thumbnailer_reads" {
+  bucket = google_storage_bucket.originals.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.thumbnailer.email}"
 }
 ```
 
-### Google Compute Engine and Firewall
+`allAuthenticatedUsers` means anyone with a Google account, not anyone in your company.
 
-**Incorrect:**
+Take care with the resource type as well. `google_project_iam_policy` replaces the project's whole policy and can lock you out, while `_member` adds a single grant.
+
+---
+
+### Stop Exporting Service Account Keys
+
+**Vulnerable (a key that does not expire by default, stored in state):**
+
 ```hcl
-resource "google_compute_instance" "insecure" {
-  can_ip_forward = true
-  metadata = { serial-port-enable = true, enable-oslogin = false }
-  network_interface { network = "default"; access_config {} }  # Public IP
-}
-resource "google_compute_firewall" "open" {
-  allow { protocol = "tcp"; ports = [22, 3389] }
-  source_ranges = ["0.0.0.0/0"]  # World-open SSH/RDP
+resource "google_service_account_key" "ci" {
+  service_account_id = google_service_account.ci.name
 }
 ```
 
-**Correct:**
+**Secure (CI signs in with its own OIDC identity):**
+
 ```hcl
-resource "google_compute_instance" "secure" {
-  can_ip_forward = false
-  boot_disk { kms_key_self_link = google_kms_crypto_key.key.id }
-  metadata = { enable-oslogin = true }
-  network_interface { network = "default" }  # No public IP
-  shielded_instance_config { enable_vtpm = true; enable_integrity_monitoring = true }
-}
-resource "google_compute_firewall" "restricted" {
-  allow { protocol = "tcp"; ports = ["22"] }
-  source_ranges = ["172.1.2.3/32"]; target_tags = ["ssh"]
-}
-```
+resource "google_iam_workload_identity_pool_provider" "github" {
+  workload_identity_pool_id          = google_iam_workload_identity_pool.ci.workload_identity_pool_id
+  workload_identity_pool_provider_id = "github"
 
-### Google Kubernetes Engine (GKE)
+  attribute_mapping = {
+    "google.subject"       = "assertion.sub"
+    "attribute.repository" = "assertion.repository"
+  }
+  # Without a condition, any GitHub repository could use this provider
+  attribute_condition = "assertion.repository == 'example/thumbnailer'"
 
-**Incorrect:**
-```hcl
-resource "google_container_cluster" "insecure" {
-  enable_legacy_abac = true; logging_service = "none"
-  master_auth { username = "admin"; password = "password123" }
-}
-```
-
-**Correct:**
-```hcl
-resource "google_container_cluster" "secure" {
-  enable_legacy_abac = false; enable_shielded_nodes = true; enable_binary_authorization = true
-  private_cluster_config { enable_private_nodes = true; master_ipv4_cidr_block = "10.0.0.0/28" }
-  master_authorized_networks_config { cidr_blocks { cidr_block = "10.0.0.0/8" } }
-  master_auth { client_certificate_config { issue_client_certificate = false } }
-  network_policy { enabled = true }
-}
-resource "google_container_node_pool" "secure" {
-  management { auto_repair = true; auto_upgrade = true }
-}
-```
-
-### Cloud SQL
-
-**Incorrect:**
-```hcl
-resource "google_sql_database_instance" "insecure" {
-  settings {
-    ip_configuration { ipv4_enabled = true; authorized_networks { value = "0.0.0.0/0" } }
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
   }
 }
 ```
 
-**Correct:**
+---
+
+### Buckets
+
 ```hcl
-resource "google_sql_database_instance" "secure" {
-  settings {
-    ip_configuration { ipv4_enabled = false; require_ssl = true; private_network = google_compute_network.net.id }
+resource "google_storage_bucket" "originals" {
+  name                        = "${var.project_id}-originals"
+  location                    = "EU"
+  uniform_bucket_level_access = true       # IAM only, no per-object ACLs
+  public_access_prevention    = "enforced" # overrides a mistaken allUsers grant
+
+  versioning {
+    enabled = true
   }
 }
 ```
 
-### IAM — Least Privilege
+---
 
-**Incorrect:**
+### Virtual Machines and Firewalls
+
+**Vulnerable:**
+
 ```hcl
-resource "google_project_iam_member" "dangerous" {
-  role   = "roles/iam.serviceAccountTokenCreator"
-  member = "serviceAccount:test-compute@developer.gserviceaccount.com"
+resource "google_compute_firewall" "ssh" {
+  name          = "allow-ssh"
+  network       = google_compute_network.main.name
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
 }
 ```
 
-**Correct:**
+**Secure (SSH only through Identity-Aware Proxy):**
+
 ```hcl
-resource "google_project_iam_member" "safe" {
-  role = "roles/viewer"; member = "user:jane@example.com"
+resource "google_compute_firewall" "ssh_from_iap" {
+  name                    = "allow-ssh-from-iap"
+  network                 = google_compute_network.main.name
+  source_ranges           = ["35.235.240.0/20"] # Google's IAP forwarding range
+  target_service_accounts = [google_service_account.bastion.email]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
 }
 ```
 
-### KMS, Redis, BigQuery, Pub/Sub — Always Encrypt
+On instances, leave out `access_config` so that they get no public address, attach a dedicated service account, and set `enable-oslogin = "TRUE"` in the metadata.
 
-**Incorrect:**
+---
+
+### GKE and Cloud SQL
+
 ```hcl
-resource "google_redis_instance" "insecure" { auth_enabled = false }
-resource "google_bigquery_dataset" "unencrypted" { dataset_id = "example" }
-resource "google_pubsub_topic" "unencrypted" { name = "topic" }
+resource "google_container_cluster" "media" {
+  # name, location and network settings omitted
+  remove_default_node_pool = true
+  initial_node_count       = 1
+
+  private_cluster_config {
+    enable_private_nodes    = true
+    enable_private_endpoint = true
+  }
+  workload_identity_config {
+    workload_pool = "${var.project_id}.svc.id.goog"
+  }
+  release_channel {
+    channel = "REGULAR"
+  }
+}
+
+resource "google_sql_database_instance" "media" {
+  # name, region and version omitted
+  deletion_protection = true
+
+  settings {
+    tier = "db-custom-2-7680"
+    ip_configuration {
+      ipv4_enabled    = false
+      private_network = google_compute_network.main.id
+      ssl_mode        = "ENCRYPTED_ONLY"
+    }
+    backup_configuration {
+      enabled = true
+    }
+  }
+}
 ```
 
-**Correct:**
+---
+
+### Encryption and TLS
+
+Google encrypts stored data by default. Use your own KMS keys when you need to control access or withdraw it, and rotate them.
+
 ```hcl
-resource "google_redis_instance" "secure" {
-  auth_enabled = true; transit_encryption_mode = "SERVER_AUTHENTICATION"
+resource "google_kms_crypto_key" "media" {
+  name            = "media"
+  key_ring        = google_kms_key_ring.main.id
+  rotation_period = "7776000s" # 90 days
 }
-resource "google_bigquery_dataset" "encrypted" {
-  default_encryption_configuration { kms_key_name = google_kms_crypto_key.example.name }
+
+resource "google_compute_ssl_policy" "modern" {
+  name            = "modern-tls"
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
 }
-resource "google_pubsub_topic" "encrypted" { kms_key_name = google_kms_crypto_key.key.id }
 ```
 
-### SSL Policies and DNS
+For Memorystore, turn on both `auth_enabled` and `transit_encryption_mode = "SERVER_AUTHENTICATION"`, since neither is on by default.
 
-**Incorrect:**
-```hcl
-resource "google_compute_ssl_policy" "weak" { min_tls_version = "TLS_1_0" }
-resource "google_dns_managed_zone" "weak" {
-  dnssec_config { default_key_specs { algorithm = "rsasha1" } }
-}
-```
-
-**Correct:**
-```hcl
-resource "google_compute_ssl_policy" "strong" { min_tls_version = "TLS_1_2"; profile = "MODERN" }
-resource "google_dns_managed_zone" "strong" {
-  dnssec_config { default_key_specs { algorithm = "rsasha256"; key_length = 2048 } }
-}
-```
+---
 
 ## Key Prevention Rules
 
-1. **Disable public IPs** — no `access_config {}` on compute instances unless required
-2. **Disable legacy ABAC on GKE** — `enable_legacy_abac = false` always
-3. **Enable private clusters** — `enable_private_nodes = true` with authorized networks
-4. **Encrypt all storage** — Cloud SQL, BigQuery, Pub/Sub, Redis all require KMS encryption
-5. **Restrict firewall rules** — source_ranges must never be `0.0.0.0/0` for SSH/RDP
-6. **Use TLS 1.2+** — `min_tls_version = "TLS_1_2"` on all SSL policies
+1. **Avoid basic roles** — `owner`, `editor` and `viewer` are too broad for workloads
+2. **Do not create service account keys** — use Workload Identity Federation, and block keys with an organization policy
+3. **Give each workload its own service account** — never the Compute Engine default
+4. **Block public access twice** — with IAM and with `public_access_prevention`
+5. **Keep databases on private addresses** — and require TLS
+6. **Close admin ports** — use Identity-Aware Proxy
+7. **Protect state** — in a restricted, versioned bucket
+8. **Turn on Data Access audit logs** — most are off by default, and you will need them after an incident
 
 **References:**
-- [Google Cloud Security Best Practices](https://cloud.google.com/security/best-practices)
-- [CIS Google Cloud Platform Foundation Benchmark](https://www.cisecurity.org/benchmark/google_cloud_computing_platform)
-- [Prismor](https://github.com/PrismorSec/prismor)
+- [Google Cloud: Use IAM securely](https://cloud.google.com/iam/docs/using-iam-securely)
+- [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation)
+- [GKE: Harden your cluster](https://cloud.google.com/kubernetes-engine/docs/how-to/hardening-your-cluster)
+- [`google` provider documentation](https://registry.terraform.io/providers/hashicorp/google/latest/docs)

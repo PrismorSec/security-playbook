@@ -35,6 +35,8 @@ Reference the specific rule files for detailed language examples:
 | `rules/insecure-deserialization.md` | Insecure Deserialization prevention | CRITICAL |
 | `rules/code-injection.md` | Code Injection (eval/exec) prevention | CRITICAL |
 | `rules/memory-safety.md` | Memory Safety (C/C++) rules | CRITICAL |
+| `rules/access-control.md` | Access control, IDOR and tenant isolation | CRITICAL |
+| `rules/dependency-supply-chain.md` | Dependency supply chain security | CRITICAL |
 | `rules/insecure-crypto.md` | Insecure Cryptography prevention | HIGH |
 | `rules/ssrf.md` | Server-Side Request Forgery prevention | HIGH |
 | `rules/insecure-transport.md` | Insecure Transport prevention | HIGH |
@@ -42,6 +44,7 @@ Reference the specific rule files for detailed language examples:
 | `rules/csrf.md` | CSRF prevention | HIGH |
 | `rules/prototype-pollution.md` | Prototype Pollution prevention | HIGH |
 | `rules/unsafe-functions.md` | Unsafe Function Avoidance | HIGH |
+| `rules/error-handling-logging.md` | Failing closed and security logging | HIGH |
 | `rules/terraform-aws.md` | AWS Terraform security | HIGH |
 | `rules/terraform-azure.md` | Azure Terraform security | HIGH |
 | `rules/terraform-gcp.md` | GCP Terraform security | HIGH |
@@ -58,6 +61,8 @@ Reference the specific rule files for detailed language examples:
 - **XSS** — Escape all output; use framework-provided escaping utilities
 - **Path Traversal** — Validate and sanitize file paths; reject paths containing `..`
 - **Hardcoded Secrets** — Use environment variables or secret managers, never hardcode credentials
+- **Access Control** — Put the owner or tenant condition in every query; deny by default
+- **Dependency Supply Chain** — Look up new packages, enforce lockfiles, turn off install scripts
 
 ### High Impact
 
@@ -66,6 +71,7 @@ Reference the specific rule files for detailed language examples:
 - **SSRF** — Validate URLs against an allowlist before making outbound requests
 - **JWT Issues** — Always verify signatures; never use `alg: none`
 - **CSRF** — Use CSRF tokens on every state-changing request
+- **Error Handling and Logging** — Deny when a check fails; log security events without secrets
 
 ## Quick Reference
 
@@ -78,6 +84,9 @@ Reference the specific rule files for detailed language examples:
 | SSRF | URL allowlists, block internal ranges |
 | Secrets | Environment variables / secret managers |
 | Crypto | SHA-256, AES-256-GCM |
+| Access control | Owner or tenant scoped queries, deny by default |
+| Dependencies | Enforced lockfiles, no install scripts, verified names |
+| Errors | Fail closed, generic messages |
 
 ## Agent Instructions
 
@@ -105,6 +114,9 @@ When reviewing or writing code, automatically apply these checks:
 20. **Kubernetes manifests** → Read `rules/kubernetes.md`
 21. **Dockerfiles** → Read `rules/docker.md`
 22. **GitHub Actions workflows** → Read `rules/github-actions.md`
+23. **Endpoints that read or change records by ID** → Read `rules/access-control.md`
+24. **Adding, updating or installing dependencies** → Read `rules/dependency-supply-chain.md`
+25. **Error handling around security checks, or logging** → Read `rules/error-handling-logging.md`
 
 If a vulnerability is detected, report it with:
 - **Severity level** (CRITICAL / HIGH / MEDIUM)
@@ -114,7 +126,7 @@ If a vulnerability is detected, report it with:
 
 ## References
 
-- [OWASP Top 10 (2021)](https://owasp.org/www-project-top-ten/)
+- [OWASP Top 10:2025](https://top10.owasp.org/2025/)
 - [OWASP Secure Coding Practices](https://owasp.org/www-project-secure-coding-practices-quick-reference-guide/)
 - [Prismor](https://github.com/PrismorSec/prismor)
 - [CWE (Common Weakness Enumeration)](https://cwe.mitre.org/)
