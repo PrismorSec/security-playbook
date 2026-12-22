@@ -1,132 +1,66 @@
 ---
 name: code-security
-version: 1.0.0
-description: Security guidelines for writing secure code. Use when writing code, reviewing code for vulnerabilities, or asking about secure coding practices like "check for SQL injection" or "review security".
-homepage: https://github.com/PrismorSec/prismor
-metadata: {"openclaw":{"emoji":"🔒","category":"security"}}
-attribution: Curated and enhanced for Prismor, structured around the OWASP Top 10.
+version: 2.0.0
+description: Secure coding rules with vulnerable and fixed examples, mapped to OWASP Top 10:2025. Use when writing or reviewing code that touches databases, files, shells, auth, user input, dependencies, Docker, Kubernetes, Terraform or CI, and when asked for a security review.
+homepage: https://github.com/PrismorSec/security-playbook
 ---
 
-# Code Security Guidelines
+# Code Security
 
-Comprehensive security rules for writing secure code across multiple languages and frameworks. Covers OWASP Top 10 vulnerabilities, infrastructure security, and coding best practices.
+Find the rows that match the code in front of you, and read only those rules. Apply them while writing, not afterwards.
 
-> **Note:** These rules are curated and enhanced for Prismor, and structured around the [OWASP Top 10](https://owasp.org/www-project-top-ten/).
+## Injection
 
-## How to Use This Skill
+| Rule | Read it when the code | Impact |
+|------|----------------------|--------|
+| [`sql-injection`](rules/sql-injection.md) | Builds SQL or uses an ORM's raw queries | CRITICAL |
+| [`command-injection`](rules/command-injection.md) | Runs a shell or another program | CRITICAL |
+| [`code-injection`](rules/code-injection.md) | Uses `eval`, dynamic dispatch or user-written templates | CRITICAL |
+| [`xss`](rules/xss.md) | Puts data into HTML, JSX, templates or the DOM | CRITICAL |
+| [`path-traversal`](rules/path-traversal.md) | Builds a file path from input | CRITICAL |
+| [`xxe`](rules/xxe.md) | Parses XML, SVG, SAML or Office files | CRITICAL |
+| [`insecure-deserialization`](rules/insecure-deserialization.md) | Loads pickle, YAML, Java, PHP or .NET objects | CRITICAL |
+| [`ssrf`](rules/ssrf.md) | Fetches a URL that someone else supplied | HIGH |
+| [`prototype-pollution`](rules/prototype-pollution.md) | Merges objects or sets keys by name in JavaScript | HIGH |
 
-1. When you write or review code, reference these security guidelines to catch vulnerabilities before they ship.
-2. Each rule file includes incorrect (vulnerable) and correct (secure) code patterns across multiple languages.
-3. Rules are organized by vulnerability category and impact level.
-4. When a user asks you to "review security", "check for vulnerabilities", or write code touching databases, file systems, or external input — automatically consult the relevant rules below.
+## Identity and data
 
-## Rule Directories
+| Rule | Read it when the code | Impact |
+|------|----------------------|--------|
+| [`access-control`](rules/access-control.md) | Reads or changes a record by ID, or has roles or tenants | CRITICAL |
+| [`secrets`](rules/secrets.md) | Handles keys, passwords or tokens | CRITICAL |
+| [`authentication-jwt`](rules/authentication-jwt.md) | Issues or checks JWTs | HIGH |
+| [`csrf`](rules/csrf.md) | Changes data using cookie sign-in | HIGH |
+| [`insecure-crypto`](rules/insecure-crypto.md) | Hashes, encrypts, signs or makes random values | HIGH |
+| [`insecure-transport`](rules/insecure-transport.md) | Configures TLS or HTTP clients | HIGH |
+| [`error-handling-logging`](rules/error-handling-logging.md) | Handles errors near a security check, or writes logs | HIGH |
 
-Reference the specific rule files for detailed language examples:
+## Supply chain and infrastructure
 
-| File | Rule | Impact |
-|------|------|--------|
-| `rules/sql-injection.md` | SQL Injection prevention | CRITICAL |
-| `rules/command-injection.md` | Command Injection prevention | CRITICAL |
-| `rules/xss.md` | Cross-Site Scripting prevention | CRITICAL |
-| `rules/path-traversal.md` | Path Traversal prevention | CRITICAL |
-| `rules/secrets.md` | Hardcoded Secrets prevention | CRITICAL |
-| `rules/xxe.md` | XXE Injection prevention | CRITICAL |
-| `rules/insecure-deserialization.md` | Insecure Deserialization prevention | CRITICAL |
-| `rules/code-injection.md` | Code Injection (eval/exec) prevention | CRITICAL |
-| `rules/memory-safety.md` | Memory Safety (C/C++) rules | CRITICAL |
-| `rules/access-control.md` | Access control, IDOR and tenant isolation | CRITICAL |
-| `rules/dependency-supply-chain.md` | Dependency supply chain security | CRITICAL |
-| `rules/insecure-crypto.md` | Insecure Cryptography prevention | HIGH |
-| `rules/ssrf.md` | Server-Side Request Forgery prevention | HIGH |
-| `rules/insecure-transport.md` | Insecure Transport prevention | HIGH |
-| `rules/authentication-jwt.md` | Secure JWT Authentication | HIGH |
-| `rules/csrf.md` | CSRF prevention | HIGH |
-| `rules/prototype-pollution.md` | Prototype Pollution prevention | HIGH |
-| `rules/unsafe-functions.md` | Unsafe Function Avoidance | HIGH |
-| `rules/error-handling-logging.md` | Failing closed and security logging | HIGH |
-| `rules/terraform-aws.md` | AWS Terraform security | HIGH |
-| `rules/terraform-azure.md` | Azure Terraform security | HIGH |
-| `rules/terraform-gcp.md` | GCP Terraform security | HIGH |
-| `rules/kubernetes.md` | Kubernetes Manifest security | HIGH |
-| `rules/docker.md` | Dockerfile security | HIGH |
-| `rules/github-actions.md` | GitHub Actions security | HIGH |
+| Rule | Read it when the code | Impact |
+|------|----------------------|--------|
+| [`dependency-supply-chain`](rules/dependency-supply-chain.md) | Adds, updates or installs a package | CRITICAL |
+| [`github-actions`](rules/github-actions.md) | Edits `.github/workflows` | HIGH |
+| [`docker`](rules/docker.md) | Edits a Dockerfile or compose file | HIGH |
+| [`kubernetes`](rules/kubernetes.md) | Edits Kubernetes manifests or Helm charts | HIGH |
+| [`terraform-aws`](rules/terraform-aws.md) | Edits Terraform for AWS | HIGH |
+| [`terraform-azure`](rules/terraform-azure.md) | Edits Terraform for Azure | HIGH |
+| [`terraform-gcp`](rules/terraform-gcp.md) | Edits Terraform for Google Cloud | HIGH |
 
-## Categories
+## C, C++ and risky functions
 
-### Critical Impact
+| Rule | Read it when the code | Impact |
+|------|----------------------|--------|
+| [`memory-safety`](rules/memory-safety.md) | Manages buffers, lengths or lifetimes in C or C++ | CRITICAL |
+| [`unsafe-functions`](rules/unsafe-functions.md) | Calls functions with known safer replacements | HIGH |
 
-- **SQL Injection** — Use parameterized queries, never concatenate user input into SQL strings
-- **Command Injection** — Avoid shell=True or string-concatenated system calls; use array-form exec APIs
-- **XSS** — Escape all output; use framework-provided escaping utilities
-- **Path Traversal** — Validate and sanitize file paths; reject paths containing `..`
-- **Hardcoded Secrets** — Use environment variables or secret managers, never hardcode credentials
-- **Access Control** — Put the owner or tenant condition in every query; deny by default
-- **Dependency Supply Chain** — Look up new packages, enforce lockfiles, turn off install scripts
+For models, agents and MCP, use the `llm-security` skill.
 
-### High Impact
+## Before You Report a Finding
 
-- **Insecure Crypto** — Use SHA-256+, AES-256-GCM; avoid MD5, SHA1, DES, ECB
-- **Insecure Transport** — Enforce HTTPS, verify TLS certificates, disable SSLv2/3
-- **SSRF** — Validate URLs against an allowlist before making outbound requests
-- **JWT Issues** — Always verify signatures; never use `alg: none`
-- **CSRF** — Use CSRF tokens on every state-changing request
-- **Error Handling and Logging** — Deny when a check fails; log security events without secrets
+1. **Trace it.** Name the input an attacker controls and the line where it does harm. No path, no finding.
+2. **Look for the guard.** Check middleware, the framework default and the caller first.
+3. **Say what it gives them.** Rate it by the result for the attacker, not by how the code looks.
+4. **Show the fix.** Give file and line, the CWE, and the smallest change that closes it.
 
-## Quick Reference
-
-| Vulnerability | Key Prevention |
-|--------------|----------------|
-| SQL Injection | Parameterized queries / prepared statements |
-| XSS | Output encoding, Content-Security-Policy |
-| Command Injection | Avoid shell, use array-form exec APIs |
-| Path Traversal | Validate & canonicalize paths |
-| SSRF | URL allowlists, block internal ranges |
-| Secrets | Environment variables / secret managers |
-| Crypto | SHA-256, AES-256-GCM |
-| Access control | Owner or tenant scoped queries, deny by default |
-| Dependencies | Enforced lockfiles, no install scripts, verified names |
-| Errors | Fail closed, generic messages |
-
-## Agent Instructions
-
-When reviewing or writing code, automatically apply these checks:
-
-1. **Database queries** → Read `rules/sql-injection.md`
-2. **System/shell calls** → Read `rules/command-injection.md`
-3. **HTML output or templates** → Read `rules/xss.md`
-4. **File path handling** → Read `rules/path-traversal.md`
-5. **Credentials or tokens in code** → Read `rules/secrets.md`
-6. **XML parsing** → Read `rules/xxe.md`
-7. **Object deserialization** → Read `rules/insecure-deserialization.md`
-8. **Dynamic code execution (eval/exec)** → Read `rules/code-injection.md`
-9. **C/C++ memory management** → Read `rules/memory-safety.md`
-10. **Cryptographic operations** → Read `rules/insecure-crypto.md`
-11. **Outbound HTTP calls** → Read `rules/ssrf.md`
-12. **HTTP/TLS configuration** → Read `rules/insecure-transport.md`
-13. **JWT handling** → Read `rules/authentication-jwt.md`
-14. **Web forms and state changes** → Read `rules/csrf.md`
-15. **JavaScript object merging** → Read `rules/prototype-pollution.md`
-16. **Using libc or low-level functions** → Read `rules/unsafe-functions.md`
-17. **AWS Terraform files** → Read `rules/terraform-aws.md`
-18. **Azure Terraform files** → Read `rules/terraform-azure.md`
-19. **GCP Terraform files** → Read `rules/terraform-gcp.md`
-20. **Kubernetes manifests** → Read `rules/kubernetes.md`
-21. **Dockerfiles** → Read `rules/docker.md`
-22. **GitHub Actions workflows** → Read `rules/github-actions.md`
-23. **Endpoints that read or change records by ID** → Read `rules/access-control.md`
-24. **Adding, updating or installing dependencies** → Read `rules/dependency-supply-chain.md`
-25. **Error handling around security checks, or logging** → Read `rules/error-handling-logging.md`
-
-If a vulnerability is detected, report it with:
-- **Severity level** (CRITICAL / HIGH / MEDIUM)
-- **CWE reference** where applicable
-- **Specific line or pattern** that is vulnerable
-- **Recommended fix** with a code example from the relevant rule file
-
-## References
-
-- [OWASP Top 10:2025](https://top10.owasp.org/2025/)
-- [OWASP Secure Coding Practices](https://owasp.org/www-project-secure-coding-practices-quick-reference-guide/)
-- [Prismor](https://github.com/PrismorSec/prismor)
-- [CWE (Common Weakness Enumeration)](https://cwe.mitre.org/)
+If you could not confirm something, say so and list it separately.

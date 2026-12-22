@@ -1,0 +1,26 @@
+{
+  "name": "security-playbook",
+  "description": "Secure coding, LLM, agent and MCP security rules for coding agents, mapped to OWASP Top 10:2025, LLM Top 10 2026 and Agentic Top 10 2026.",
+  "version": "3.0.0",
+  "author": {
+    "name": "Prismor",
+    "url": "https://prismor.dev"
+  },
+  "homepage": "https://github.com/PrismorSec/security-playbook",
+  "repository": "https://github.com/PrismorSec/security-playbook",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "owasp",
+    "secure-coding",
+    "llm-security",
+    "prompt-injection",
+    "mcp",
+    "ai-agents"
+  ],
+  "skills": [
+    "./code-security",
+    "./llm-security",
+    "./behavioral-security"
+  ]
+}
