@@ -53,7 +53,7 @@ function blockCrossSite(req, res, next) {
 app.use(blockCrossSite);
 ```
 
-Mount it before the routes. Clients that are not browsers send neither header, so give them token authentication on separate routes.
+Mount it before the routes. Never treat a missing `Sec-Fetch-Site` as same-origin: check `Origin`, and refuse the request if that is missing too. Clients that are not browsers send neither header, so give them token authentication on separate routes.
 
 Go 1.25 and later include the same idea as `http.CrossOriginProtection`.
 
