@@ -1,0 +1,16 @@
+{
+  "name": "prismor-security",
+  "owner": {
+    "name": "Prismor",
+    "url": "https://prismor.dev"
+  },
+  "description": "Security skills for coding agents",
+  "plugins": [
+    {
+      "name": "security-playbook",
+      "source": "./",
+      "description": "Secure coding, LLM, agent and MCP security rules for coding agents, mapped to OWASP Top 10:2025, LLM Top 10 2026 and Agentic Top 10 2026.",
+      "category": "security"
+    }
+  ]
+}
